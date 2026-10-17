@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Java · Spring Boot |
 | Almacenamiento | db01 PostgreSQL (`bd_ordenes`) · db02 réplica (lecturas del historial) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Sin código: solo documentación inicial |
+| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
 
 ## Qué hace
 
@@ -85,6 +85,17 @@ Una orden mal validada o en un estado imposible significa dinero perdido o una o
 - **Estados de la orden:** el catálogo lista 10 (Pendiente, Enviada, Firmada por Comisionista, En Ejecución, Cancelada, Rechazada, Expirada, En Revisión, Fallida, Detenida), mientras que los requerimientos oficiales definen 11. Hay que alinearlos con el documento de requerimientos antes de modelar la máquina de estados.
 - **PV-03:** tipos de orden que Alpaca soporta de forma nativa (limit, stop, take profit, trailing stop).
 - Tensión con los requerimientos: CU-12 (disparo interno de órdenes condicionales) frente a DT-04 (órdenes nativas en el broker).
+
+## Ejecución local
+
+Esqueleto generado con Spring Initializr: Spring Boot 4.1.1, Maven, Java 17 (dependencias iniciales: web, validation, actuator). Las demás librerías del stack previsto se agregan cuando se implementen.
+
+```bash
+./mvnw test              # pruebas
+./mvnw spring-boot:run   # levanta el servicio en http://localhost:8080
+```
+
+Requiere JDK 17 o superior.
 
 ## Referencias
 
