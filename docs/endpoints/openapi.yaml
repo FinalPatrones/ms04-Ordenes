@@ -1,0 +1,1158 @@
+openapi: 3.0.3
+info:
+  title: Acciones UD — ms04 Órdenes
+  version: 1.0.0
+  description: |
+    Núcleo del dominio **Trading**. Gobierna el ciclo de vida de las órdenes
+    (Market, Limit, Stop Loss y Take Profit), ejecuta la cadena de validaciones,
+    orquesta la saga con ms06 (fondos y reservas) y ms05 (ejecución en el broker)
+    y conserva la trazabilidad de cada transición de estado.
+
+    Todas las rutas se publican a través del Gateway bajo `/api`. La autenticación
+    es obligatoria mediante JWT emitido por ms01 (`Authorization: Bearer <token>`).
+  contact:
+    name: Equipo Acciones UD
+    email: arquitectura@accionesud.edu.co
+  license:
+    name: Uso académico — Universidad Distrital
+    url: https://www.udistrital.edu.co
+servers:
+  - url: https://gateway.accionesud.edu.co/api
+    description: Gateway productivo (inf01)
+  - url: http://localhost:8080/api
+    description: Gateway local
+security:
+  - bearerAuth: []
+tags:
+  - name: Órdenes
+    description: Previsualización, creación, consulta y ciclo de vida de órdenes.
+  - name: Autorización
+    description: Segunda autorización para órdenes que superan el umbral.
+  - name: Cancelación
+    description: Cancelación de órdenes aún no procesadas por el broker.
+paths:
+  /ordenes/previsualizar:
+    post:
+      tags: [Órdenes]
+      operationId: previsualizarOrden
+      summary: Previsualizar una orden
+      description: |
+        Calcula total, comisión y resultado de las validaciones sin crear la orden
+        ni reservar fondos. Consulta la comisión en ms06 y verifica mercado,
+        usuario, límite diario y disponibilidad de fondos o acciones.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrevisualizacionRequest'
+            example:
+              ticker: AAPL
+              tipoOrden: LIMITE
+              lado: COMPRA
+              cantidad: 10
+              precioLimite: 185.50
+              vigencia: DIA
+      responses:
+        '200':
+          description: Previsualización calculada. La orden no fue creada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrevisualizacionResponse'
+              example:
+                valida: true
+                ticker: AAPL
+                tipoOrden: LIMITE
+                lado: COMPRA
+                cantidad: 10
+                precioReferencia: 185.42
+                precioLimite: 185.50
+                subtotal: 1855.00
+                comision: 2.78
+                total: 1857.78
+                moneda: USD
+                mercadoAbierto: true
+                encolable: false
+                requiereDobleAutorizacion: false
+                validaciones:
+                  - regla: MERCADO_ABIERTO
+                    resultado: APROBADA
+                    mensaje: El mercado se encuentra abierto.
+                  - regla: USUARIO_HABILITADO
+                    resultado: APROBADA
+                    mensaje: El usuario no está restringido.
+                  - regla: LIMITE_DIARIO
+                    resultado: APROBADA
+                    mensaje: La operación no supera el límite diario.
+                  - regla: FONDOS_SUFICIENTES
+                    resultado: APROBADA
+                    mensaje: Saldo disponible suficiente.
+                  - regla: DOBLE_AUTORIZACION
+                    resultado: APROBADA
+                    mensaje: No requiere segunda autorización.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /ordenes:
+    post:
+      tags: [Órdenes]
+      operationId: crearOrden
+      summary: Crear una orden
+      description: |
+        Crea la orden tras ejecutar la cadena de validaciones y orquesta la saga:
+        reserva en ms06 y publicación de `OrdenLista` para ms05. Si el mercado está
+        cerrado, la orden se guarda encolada y requiere `confirmarEncolado: true`.
+        La cabecera `Idempotency-Key` evita crear órdenes duplicadas por reintentos.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrearOrdenRequest'
+            example:
+              ticker: AAPL
+              tipoOrden: LIMITE
+              lado: COMPRA
+              cantidad: 10
+              precioLimite: 185.50
+              vigencia: DIA
+              confirmarEncolado: false
+      responses:
+        '201':
+          description: Orden creada. Se devuelve la representación y la ubicación del recurso.
+          headers:
+            Location:
+              description: URI pública del recurso creado.
+              schema:
+                type: string
+                format: uri-reference
+                example: /api/ordenes/3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Orden'
+              example:
+                id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+                usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+                ticker: AAPL
+                tipoOrden: LIMITE
+                lado: COMPRA
+                cantidad: 10
+                precioReferencia: 185.42
+                precioLimite: 185.50
+                precioStop: null
+                subtotal: 1855.00
+                comision: 2.78
+                total: 1857.78
+                moneda: USD
+                vigencia: DIA
+                estado: PENDIENTE
+                requiereDobleAutorizacion: false
+                mercadoAbierto: true
+                encolada: false
+                creadaEn: '2026-10-30T14:32:10Z'
+                actualizadaEn: '2026-10-30T14:32:10Z'
+                version: 1
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    get:
+      tags: [Órdenes]
+      operationId: listarOrdenes
+      summary: Consultar el historial de órdenes
+      description: |
+        Devuelve las órdenes del usuario autenticado con filtros opcionales.
+        Las lecturas del historial se atienden desde la réplica db02.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - name: estado
+          in: query
+          description: Filtra por estado de la orden.
+          required: false
+          schema:
+            $ref: '#/components/schemas/EstadoOrden'
+        - name: ticker
+          in: query
+          description: Filtra por símbolo del instrumento.
+          required: false
+          schema:
+            type: string
+            example: AAPL
+        - name: tipoOrden
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TipoOrden'
+        - name: lado
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/LadoOrden'
+        - name: desde
+          in: query
+          description: Fecha inicial de creación (ISO 8601).
+          required: false
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-01T00:00:00Z'
+        - name: hasta
+          in: query
+          description: Fecha final de creación (ISO 8601).
+          required: false
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-31T23:59:59Z'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de órdenes del usuario.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrdenPage'
+              example:
+                content:
+                  - id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+                    usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+                    ticker: AAPL
+                    tipoOrden: LIMITE
+                    lado: COMPRA
+                    cantidad: 10
+                    precioReferencia: 185.42
+                    precioLimite: 185.50
+                    precioStop: null
+                    subtotal: 1855.00
+                    comision: 2.78
+                    total: 1857.78
+                    moneda: USD
+                    vigencia: DIA
+                    estado: PENDIENTE
+                    requiereDobleAutorizacion: false
+                    mercadoAbierto: true
+                    encolada: false
+                    creadaEn: '2026-10-30T14:32:10Z'
+                    actualizadaEn: '2026-10-30T14:32:10Z'
+                    version: 1
+                page: 0
+                size: 20
+                totalElements: 1
+                totalPages: 1
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /ordenes/pendientes:
+    get:
+      tags: [Órdenes]
+      operationId: listarOrdenesPendientes
+      summary: Consultar órdenes pendientes y encoladas
+      description: |
+        Devuelve las órdenes que aún no fueron procesadas por el broker, incluidas
+        las encoladas a la espera de `MercadoAbierto`.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de órdenes pendientes o encoladas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrdenPage'
+              example:
+                content:
+                  - id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+                    usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+                    ticker: AAPL
+                    tipoOrden: LIMITE
+                    lado: COMPRA
+                    cantidad: 10
+                    precioReferencia: 185.42
+                    precioLimite: 185.50
+                    precioStop: null
+                    subtotal: 1855.00
+                    comision: 2.78
+                    total: 1857.78
+                    moneda: USD
+                    vigencia: DIA
+                    estado: PENDIENTE
+                    requiereDobleAutorizacion: false
+                    mercadoAbierto: false
+                    encolada: true
+                    creadaEn: '2026-10-30T22:10:00Z'
+                    actualizadaEn: '2026-10-30T22:10:00Z'
+                    version: 1
+                page: 0
+                size: 20
+                totalElements: 1
+                totalPages: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /ordenes/{id}:
+    get:
+      tags: [Órdenes]
+      operationId: obtenerOrden
+      summary: Consultar el detalle de una orden
+      description: Devuelve la orden y el resumen de su ejecución en el broker.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/OrdenId'
+      responses:
+        '200':
+          description: Detalle de la orden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Orden'
+              example:
+                id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+                usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+                ticker: AAPL
+                tipoOrden: LIMITE
+                lado: COMPRA
+                cantidad: 10
+                precioReferencia: 185.42
+                precioLimite: 185.50
+                precioStop: null
+                subtotal: 1855.00
+                comision: 2.78
+                total: 1857.78
+                moneda: USD
+                vigencia: DIA
+                estado: EN_EJECUCION
+                requiereDobleAutorizacion: false
+                mercadoAbierto: true
+                encolada: false
+                ejecucion:
+                  brokerOrderId: alpaca-9f2c1b
+                  cantidadEjecutada: 4
+                  precioEjecucion: 185.48
+                  ejecutadaEn: '2026-10-30T14:33:02Z'
+                creadaEn: '2026-10-30T14:32:10Z'
+                actualizadaEn: '2026-10-30T14:33:02Z'
+                version: 3
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /ordenes/{id}/estados:
+    get:
+      tags: [Órdenes]
+      operationId: listarEstadosOrden
+      summary: Consultar el historial de estados
+      description: Devuelve las transiciones de la orden con actor, hora y motivo.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/OrdenId'
+      responses:
+        '200':
+          description: Historial de transiciones de la orden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistorialEstados'
+              example:
+                ordenId: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+                estados:
+                  - estadoNuevo: PENDIENTE
+                    actor: USUARIO
+                    actorId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+                    motivo: Creación de la orden.
+                    ocurridaEn: '2026-10-30T14:32:10Z'
+                  - estadoAnterior: PENDIENTE
+                    estadoNuevo: ENVIADA
+                    actor: SISTEMA
+                    actorId: ms04
+                    motivo: OrdenLista publicado para ms05.
+                    ocurridaEn: '2026-10-30T14:32:11Z'
+                  - estadoAnterior: ENVIADA
+                    estadoNuevo: EN_EJECUCION
+                    actor: MS05
+                    actorId: ms05
+                    motivo: Ejecución parcial recibida del broker.
+                    ocurridaEn: '2026-10-30T14:33:02Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /ordenes/{id}/autorizar:
+    post:
+      tags: [Autorización]
+      operationId: autorizarOrden
+      summary: Segunda autorización de una orden grande
+      description: |
+        Registra la decisión de un segundo autorizador para órdenes que superan el
+        umbral configurado. Solo aplica a órdenes en estado `PENDIENTE` que tengan
+        `requiereDobleAutorizacion: true`. El autorizador no puede ser el creador.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/OrdenId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutorizacionRequest'
+            example:
+              decision: APROBAR
+              observacion: Orden revisada y aprobada por el comisionista.
+      responses:
+        '200':
+          description: Decisión registrada y estado de la orden actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Orden'
+              example:
+                id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+                usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+                ticker: AAPL
+                tipoOrden: LIMITE
+                lado: COMPRA
+                cantidad: 500
+                precioReferencia: 185.42
+                precioLimite: 185.50
+                precioStop: null
+                subtotal: 92750.00
+                comision: 139.13
+                total: 92889.13
+                moneda: USD
+                vigencia: DIA
+                estado: PENDIENTE
+                requiereDobleAutorizacion: true
+                mercadoAbierto: true
+                encolada: false
+                creadaEn: '2026-10-30T14:32:10Z'
+                actualizadaEn: '2026-10-30T14:35:44Z'
+                version: 2
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /ordenes/{id}/cancelar:
+    post:
+      tags: [Cancelación]
+      operationId: cancelarOrden
+      summary: Cancelar una orden
+      description: |
+        Cancela la orden si el mercado aún no la procesó. Antes de cancelar,
+        ms04 consulta a ms05 el estado externo y solicita la cancelación en el
+        broker. Si la ejecución ya ocurrió, responde `409 Conflict`.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/OrdenId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelarOrdenRequest'
+            example:
+              motivo: El usuario decidió no continuar con la operación.
+      responses:
+        '200':
+          description: Orden cancelada correctamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Orden'
+              example:
+                id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+                usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+                ticker: AAPL
+                tipoOrden: LIMITE
+                lado: COMPRA
+                cantidad: 10
+                precioReferencia: 185.42
+                precioLimite: 185.50
+                precioStop: null
+                subtotal: 1855.00
+                comision: 2.78
+                total: 1857.78
+                moneda: USD
+                vigencia: DIA
+                estado: CANCELADA
+                requiereDobleAutorizacion: false
+                mercadoAbierto: true
+                encolada: false
+                creadaEn: '2026-10-30T14:32:10Z'
+                actualizadaEn: '2026-10-30T14:40:15Z'
+                version: 4
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT emitido por ms01. Obligatorio en todas las rutas públicas.
+
+  parameters:
+    Authorization:
+      name: Authorization
+      in: header
+      required: true
+      description: Token JWT con formato `Bearer <token>`.
+      schema:
+        type: string
+        example: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Clave única por intento de creación (UUID). Reintentos con la misma clave
+        devuelven la orden ya creada en lugar de duplicarla.
+      schema:
+        type: string
+        format: uuid
+        example: 5c9b1a3e-2d4f-4a6b-8c0d-1e2f3a4b5c6d
+    OrdenId:
+      name: id
+      in: path
+      required: true
+      description: Identificador de la orden.
+      schema:
+        type: string
+        format: uuid
+        example: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Número de página (base 0).
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Size:
+      name: size
+      in: query
+      required: false
+      description: Tamaño de página.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    TipoOrden:
+      type: string
+      description: Tipo de orden soportado.
+      enum: [MERCADO, LIMITE, STOP_LOSS, TAKE_PROFIT]
+      example: LIMITE
+    LadoOrden:
+      type: string
+      description: Sentido de la operación.
+      enum: [COMPRA, VENTA]
+      example: COMPRA
+    EstadoOrden:
+      type: string
+      description: Estado actual de la orden en la máquina de estados.
+      enum:
+        - PENDIENTE
+        - ENVIADA
+        - FIRMADA_COMISIONISTA
+        - EN_EJECUCION
+        - CANCELADA
+        - RECHAZADA
+        - EXPIRADA
+        - EN_REVISION
+        - FALLIDA
+        - DETENIDA
+      example: PENDIENTE
+    Vigencia:
+      type: string
+      description: Vigencia de la orden.
+      enum: [DIA, GTC]
+      example: DIA
+    PrevisualizacionRequest:
+      type: object
+      required: [ticker, tipoOrden, lado, cantidad]
+      properties:
+        ticker:
+          type: string
+          minLength: 1
+          maxLength: 10
+          example: AAPL
+        tipoOrden:
+          $ref: '#/components/schemas/TipoOrden'
+        lado:
+          $ref: '#/components/schemas/LadoOrden'
+        cantidad:
+          type: integer
+          minimum: 1
+          example: 10
+        precioLimite:
+          type: number
+          format: double
+          minimum: 0.01
+          nullable: true
+          description: Obligatorio cuando `tipoOrden` es `LIMITE`.
+          example: 185.50
+        precioStop:
+          type: number
+          format: double
+          minimum: 0.01
+          nullable: true
+          description: Obligatorio cuando `tipoOrden` es `STOP_LOSS` o `TAKE_PROFIT`.
+          example: null
+        vigencia:
+          $ref: '#/components/schemas/Vigencia'
+    CrearOrdenRequest:
+      type: object
+      required: [ticker, tipoOrden, lado, cantidad, vigencia, confirmarEncolado]
+      properties:
+        ticker:
+          type: string
+          minLength: 1
+          maxLength: 10
+          example: AAPL
+        tipoOrden:
+          $ref: '#/components/schemas/TipoOrden'
+        lado:
+          $ref: '#/components/schemas/LadoOrden'
+        cantidad:
+          type: integer
+          minimum: 1
+          example: 10
+        precioLimite:
+          type: number
+          format: double
+          minimum: 0.01
+          nullable: true
+          description: Obligatorio cuando `tipoOrden` es `LIMITE`.
+          example: 185.50
+        precioStop:
+          type: number
+          format: double
+          minimum: 0.01
+          nullable: true
+          description: Obligatorio cuando `tipoOrden` es `STOP_LOSS` o `TAKE_PROFIT`.
+          example: null
+        vigencia:
+          $ref: '#/components/schemas/Vigencia'
+        confirmarEncolado:
+          type: boolean
+          description: |
+            Debe ser `true` si el mercado está cerrado y el usuario acepta que la
+            orden quede encolada hasta `MercadoAbierto`.
+          example: false
+    Validacion:
+      type: object
+      required: [regla, resultado, mensaje]
+      properties:
+        regla:
+          type: string
+          enum:
+            - MERCADO_ABIERTO
+            - USUARIO_HABILITADO
+            - LIMITE_DIARIO
+            - FONDOS_SUFICIENTES
+            - ACCIONES_SUFICIENTES
+            - DOBLE_AUTORIZACION
+          example: FONDOS_SUFICIENTES
+        resultado:
+          type: string
+          enum: [APROBADA, RECHAZADA, ADVERTENCIA]
+          example: APROBADA
+        mensaje:
+          type: string
+          example: Saldo disponible suficiente.
+    PrevisualizacionResponse:
+      type: object
+      required:
+        - valida
+        - ticker
+        - tipoOrden
+        - lado
+        - cantidad
+        - subtotal
+        - comision
+        - total
+        - moneda
+        - mercadoAbierto
+        - requiereDobleAutorizacion
+        - validaciones
+      properties:
+        valida:
+          type: boolean
+          description: Indica si todas las validaciones obligatorias fueron aprobadas.
+          example: true
+        ticker:
+          type: string
+          example: AAPL
+        tipoOrden:
+          $ref: '#/components/schemas/TipoOrden'
+        lado:
+          $ref: '#/components/schemas/LadoOrden'
+        cantidad:
+          type: integer
+          example: 10
+        precioReferencia:
+          type: number
+          format: double
+          nullable: true
+          example: 185.42
+        precioLimite:
+          type: number
+          format: double
+          nullable: true
+          example: 185.50
+        precioStop:
+          type: number
+          format: double
+          nullable: true
+          example: null
+        subtotal:
+          type: number
+          format: double
+          example: 1855.00
+        comision:
+          type: number
+          format: double
+          example: 2.78
+        total:
+          type: number
+          format: double
+          example: 1857.78
+        moneda:
+          type: string
+          example: USD
+        mercadoAbierto:
+          type: boolean
+          example: true
+        encolable:
+          type: boolean
+          description: Indica si la orden puede encolarse al confirmar.
+          example: false
+        requiereDobleAutorizacion:
+          type: boolean
+          example: false
+        validaciones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Validacion'
+    Ejecucion:
+      type: object
+      nullable: true
+      properties:
+        brokerOrderId:
+          type: string
+          nullable: true
+          example: alpaca-9f2c1b
+        cantidadEjecutada:
+          type: integer
+          example: 4
+        precioEjecucion:
+          type: number
+          format: double
+          nullable: true
+          example: 185.48
+        ejecutadaEn:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-10-30T14:33:02Z'
+    Orden:
+      type: object
+      required:
+        - id
+        - usuarioId
+        - ticker
+        - tipoOrden
+        - lado
+        - cantidad
+        - subtotal
+        - comision
+        - total
+        - moneda
+        - vigencia
+        - estado
+        - requiereDobleAutorizacion
+        - mercadoAbierto
+        - encolada
+        - creadaEn
+        - actualizadaEn
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+        usuarioId:
+          type: string
+          format: uuid
+          example: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+        ticker:
+          type: string
+          example: AAPL
+        tipoOrden:
+          $ref: '#/components/schemas/TipoOrden'
+        lado:
+          $ref: '#/components/schemas/LadoOrden'
+        cantidad:
+          type: integer
+          example: 10
+        precioReferencia:
+          type: number
+          format: double
+          nullable: true
+          example: 185.42
+        precioLimite:
+          type: number
+          format: double
+          nullable: true
+          example: 185.50
+        precioStop:
+          type: number
+          format: double
+          nullable: true
+          example: null
+        subtotal:
+          type: number
+          format: double
+          example: 1855.00
+        comision:
+          type: number
+          format: double
+          example: 2.78
+        total:
+          type: number
+          format: double
+          example: 1857.78
+        moneda:
+          type: string
+          example: USD
+        vigencia:
+          $ref: '#/components/schemas/Vigencia'
+        estado:
+          $ref: '#/components/schemas/EstadoOrden'
+        requiereDobleAutorizacion:
+          type: boolean
+          example: false
+        mercadoAbierto:
+          type: boolean
+          example: true
+        encolada:
+          type: boolean
+          example: false
+        ejecucion:
+          $ref: '#/components/schemas/Ejecucion'
+        creadaEn:
+          type: string
+          format: date-time
+          example: '2026-10-30T14:32:10Z'
+        actualizadaEn:
+          type: string
+          format: date-time
+          example: '2026-10-30T14:32:10Z'
+        version:
+          type: integer
+          description: Versión para control de concurrencia optimista.
+          example: 1
+    OrdenPage:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/Orden'
+        page:
+          type: integer
+          example: 0
+        size:
+          type: integer
+          example: 20
+        totalElements:
+          type: integer
+          example: 1
+        totalPages:
+          type: integer
+          example: 1
+    TransicionEstado:
+      type: object
+      required: [estadoNuevo, actor, motivo, ocurridaEn]
+      properties:
+        estadoAnterior:
+          type: string
+          description: Ausente cuando es la transición inicial.
+          enum:
+            - PENDIENTE
+            - ENVIADA
+            - FIRMADA_COMISIONISTA
+            - EN_EJECUCION
+            - CANCELADA
+            - RECHAZADA
+            - EXPIRADA
+            - EN_REVISION
+            - FALLIDA
+            - DETENIDA
+        estadoNuevo:
+          $ref: '#/components/schemas/EstadoOrden'
+        actor:
+          type: string
+          enum: [USUARIO, SISTEMA, MS01, MS02, MS05, MS06, MS12]
+          example: USUARIO
+        actorId:
+          type: string
+          nullable: true
+          example: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
+        motivo:
+          type: string
+          example: Creación de la orden.
+        ocurridaEn:
+          type: string
+          format: date-time
+          example: '2026-10-30T14:32:10Z'
+    HistorialEstados:
+      type: object
+      required: [ordenId, estados]
+      properties:
+        ordenId:
+          type: string
+          format: uuid
+          example: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+        estados:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransicionEstado'
+    AutorizacionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [APROBAR, RECHAZAR]
+          example: APROBAR
+        observacion:
+          type: string
+          maxLength: 500
+          nullable: true
+          example: Orden revisada y aprobada por el comisionista.
+    CancelarOrdenRequest:
+      type: object
+      required: [motivo]
+      properties:
+        motivo:
+          type: string
+          minLength: 1
+          maxLength: 500
+          example: El usuario decidió no continuar con la operación.
+    Problem:
+      type: object
+      description: Error en formato RFC 7807 (Problem Details).
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://accionesud.edu.co/problems/orden-invalida
+        title:
+          type: string
+          example: Orden inválida
+        status:
+          type: integer
+          example: 422
+        detail:
+          type: string
+          example: El precio límite es obligatorio para una orden LIMITE.
+        instance:
+          type: string
+          format: uri-reference
+          example: /api/ordenes
+        code:
+          type: string
+          description: Código de negocio estable para el cliente.
+          example: ORDEN_PRECIO_LIMITE_REQUERIDO
+        traceId:
+          type: string
+          example: 4bf92f3577b34da6a3ce929d0e0e4736
+        errors:
+          type: array
+          description: Errores de validación por campo.
+          items:
+            type: object
+            required: [campo, mensaje]
+            properties:
+              campo:
+                type: string
+                example: precioLimite
+              mensaje:
+                type: string
+                example: Debe ser mayor que cero.
+
+  responses:
+    BadRequest:
+      description: Solicitud mal formada o parámetros inválidos.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://accionesud.edu.co/problems/solicitud-invalida
+            title: Solicitud inválida
+            status: 400
+            detail: La cantidad debe ser un entero mayor que cero.
+            instance: /api/ordenes
+            code: SOLICITUD_INVALIDA
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+            errors:
+              - campo: cantidad
+                mensaje: Debe ser mayor que cero.
+    Unauthorized:
+      description: Token JWT ausente, inválido o expirado.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer realm="accionesud"
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://accionesud.edu.co/problems/no-autenticado
+            title: No autenticado
+            status: 401
+            detail: El token JWT es obligatorio o no es válido.
+            instance: /api/ordenes
+            code: NO_AUTENTICADO
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Forbidden:
+      description: El usuario no tiene permiso sobre el recurso o la operación.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://accionesud.edu.co/problems/acceso-denegado
+            title: Acceso denegado
+            status: 403
+            detail: No tiene permiso para operar sobre esta orden.
+            instance: /api/ordenes/3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+            code: ACCESO_DENEGADO
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    NotFound:
+      description: La orden solicitada no existe.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://accionesud.edu.co/problems/orden-no-encontrada
+            title: Orden no encontrada
+            status: 404
+            detail: No existe una orden con el identificador indicado.
+            instance: /api/ordenes/3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
+            code: ORDEN_NO_ENCONTRADA
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Conflict:
+      description: Conflicto con el estado actual de la orden o con la clave de idempotencia.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://accionesud.edu.co/problems/transicion-invalida
+            title: Transición inválida
+            status: 409
+            detail: La orden ya fue procesada por el broker y no puede cancelarse.
+            instance: /api/ordenes/3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21/cancelar
+            code: TRANSICION_INVALIDA
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    UnprocessableEntity:
+      description: La solicitud es válida sintácticamente pero incumple una regla de negocio.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://accionesud.edu.co/problems/validacion-fallida
+            title: Validación de negocio fallida
+            status: 422
+            detail: El saldo disponible no cubre el total de la orden.
+            instance: /api/ordenes
+            code: FONDOS_INSUFICIENTES
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+            errors:
+              - campo: total
+                mensaje: Se requieren 1857.78 USD y el saldo disponible es 1200.00 USD.
+    ServiceUnavailable:
+      description: Dependencia no disponible (ms05 o ms06) o mercado cerrado sin confirmación de encolado.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://accionesud.edu.co/problems/servicio-no-disponible
+            title: Servicio no disponible
+            status: 503
+            detail: No fue posible comunicarse con el servicio de fondos. Intente nuevamente.
+            instance: /api/ordenes
+            code: MS06_NO_DISPONIBLE
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
