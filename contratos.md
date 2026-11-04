@@ -16,7 +16,7 @@
 | GET | `/ordenes` | JWT | Historial con filtros (estado, ticker, fechas). |
 | GET | `/ordenes/pendientes` | JWT | Órdenes pendientes y encoladas. |
 | GET | `/ordenes/{id}` | JWT | Detalle de la orden y su ejecución. |
-| GET | `/ordenes/{id}/estados` | JWT | Historial de transiciones (quién, cuándo y por qué). |
+| GET | `/ordenes/{id}/estados` | JWT | Historial de transiciones (quién, cuándo y por qué). Implementado en S4-04. |
 | POST | `/ordenes/{id}/autorizar` | JWT | Segunda autorización de una orden grande. |
 | POST | `/ordenes/{id}/cancelar` | JWT | Cancela la orden si el mercado todavía no la procesó. |
 
@@ -38,6 +38,25 @@
 | `OrdenLista` | `/critico` | ms05 |
 | `OrdenEstadoCambiado` | `/critico` → `/soporte` | ms08, ms09, ms10, ms13 |
 | `OrdenCancelada` | `/critico` → `/soporte` | ms06, ms08, ms09 |
+
+### Payload de `OrdenEstadoCambiado` (S4-04, pendiente de contrato definitivo)
+
+El sobre común es `eventId`, `tipo`, `version`, `productor`, `ocurridoEn`. Los datos
+implementados son:
+
+| Campo | Tipo | Origen |
+|---|---|---|
+| `ordenId` | UUID | Orden afectada. |
+| `usuarioId` | UUID | Dueño de la orden; ms13 lo necesita para enrutar por usuario. |
+| `estadoAnterior` | string | Estado antes de la transición. |
+| `estadoNuevo` | string | Estado después de la transición. |
+| `actor` | string | `USUARIO`, `SISTEMA`, `MS01`, `MS02`, `MS05`, `MS06` o `MS12`. |
+| `actorId` | string, nulo | Identificador del actor cuando aplica. |
+| `motivo` | string | Motivo auditado de la transición. |
+
+Pendiente: confirmar el esquema exacto con el documento de contratos de eventos y con
+ms08, ms09, ms10 y ms13 antes de declararlo definitivo. No se publica al crear la
+orden; solo en transiciones posteriores.
 
 ## Eventos consumidos (con inbox por `event_id`)
 
