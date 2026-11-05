@@ -54,6 +54,16 @@ class ClientesHttpTest {
     }
 
     @Test
+    void unaRespuestaQueNoEsJsonEsUnServicioNoDisponible() {
+        servidor.expect(requestTo("http://servicio/acciones/AAPL"))
+            .andRespond(withSuccess("<!doctype html><title>x</title>", MediaType.TEXT_HTML));
+        Mercados ms02 = new ClientesHttp.Ms02(constructor.build(), json);
+        assertThatThrownBy(() -> ms02.accion("AAPL"))
+            .isInstanceOf(ServicioNoDisponibleException.class)
+            .hasMessageContaining("ms02");
+    }
+
+    @Test
     void ms03EntregaElUltimoPrecio() {
         servidor.expect(requestTo("http://servicio/cotizaciones/AAPL")).andRespond(withSuccess(
             "{\"ticker\":\"AAPL\",\"ultimoPrecio\":\"227.48\"}", MediaType.APPLICATION_JSON));
