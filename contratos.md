@@ -1,6 +1,6 @@
 # Contratos — ms04 Órdenes
 
-> **Estado: borrador.** Solo se enuncian los endpoints y eventos que debe tener el servicio. Los esquemas de petición y respuesta, los códigos de error y el versionado se definirán durante el desarrollo.
+> **Estado (5-nov):** implementados previsualizar, crear (con `Idempotency-Key`), historial, pendientes, detalle, estados y cancelar (antes del broker). Esquemas en `/docs/openapi.json` (por la IP: `/ms04/docs/`). Errores RFC 9457 con `codigo`: `FONDOS_INSUFICIENTES`, `ACCIONES_INSUFICIENTES`, `CONFIRMAR_ENCOLADO`, `ACCION_NO_DISPONIBLE`, `DATOS_INVALIDOS`, `SIN_PERMISO`, `NO_CANCELABLE`. Pendiente: `autorizar` y la cancelación en el broker (S5).
 
 **Convenciones de rutas**
 
@@ -16,7 +16,7 @@
 | GET | `/ordenes` | JWT | Historial con filtros (estado, ticker, fechas). |
 | GET | `/ordenes/pendientes` | JWT | Órdenes pendientes y encoladas. |
 | GET | `/ordenes/{id}` | JWT | Detalle de la orden y su ejecución. |
-| GET | `/ordenes/{id}/estados` | JWT | Historial de transiciones (quién, cuándo y por qué). |
+| GET | `/ordenes/{id}/estados` | JWT | Historial de transiciones (quién, cuándo y por qué). Implementado en S4-04. |
 | POST | `/ordenes/{id}/autorizar` | JWT | Segunda autorización de una orden grande. |
 | POST | `/ordenes/{id}/cancelar` | JWT | Cancela la orden si el mercado todavía no la procesó. |
 
@@ -26,7 +26,9 @@
 |---|---|---|
 | ms06 | `POST /interno/fondos/validar` | Validar fondos (compra) o acciones (venta). |
 | ms06 | `POST /interno/comisiones/calcular` | Comisión para la previsualización y la orden. |
-| ms06 | `POST, DELETE /interno/reservas` | Crear o liberar la reserva de la saga. |
+| ms06 | `POST /interno/reservas`, `DELETE /interno/reservas/{id}` | Crear o liberar la reserva de la saga. |
+| ms02 | `GET /acciones/{ticker}`, `GET /mercados/{codigo}/estado` | Acción habilitada, mercado y horario. |
+| ms03 | `GET /cotizaciones/{ticker}` | Precio de referencia de las órdenes a mercado. |
 | ms05 | `GET /interno/ordenes/{id}/estado-externo` | Confirmar el estado en el broker antes de cancelar. |
 | ms05 | `POST /interno/ordenes/{id}/cancelar` | Solicitar la cancelación en el broker. |
 
@@ -38,6 +40,25 @@
 | `OrdenLista` | `/critico` | ms05 |
 | `OrdenEstadoCambiado` | `/critico` → `/soporte` | ms08, ms09, ms10, ms13 |
 | `OrdenCancelada` | `/critico` → `/soporte` | ms06, ms08, ms09 |
+
+### Payload de `OrdenEstadoCambiado` (S4-04, pendiente de contrato definitivo)
+
+El sobre común es `eventId`, `tipo`, `version`, `productor`, `ocurridoEn`. Los datos
+implementados son:
+
+| Campo | Tipo | Origen |
+|---|---|---|
+| `ordenId` | UUID | Orden afectada. |
+| `usuarioId` | UUID | Dueño de la orden; ms13 lo necesita para enrutar por usuario. |
+| `estadoAnterior` | string | Estado antes de la transición. |
+| `estadoNuevo` | string | Estado después de la transición. |
+| `actor` | string | `USUARIO`, `SISTEMA`, `MS01`, `MS02`, `MS05`, `MS06` o `MS12`. |
+| `actorId` | string, nulo | Identificador del actor cuando aplica. |
+| `motivo` | string | Motivo auditado de la transición. |
+
+Pendiente: confirmar el esquema exacto con el documento de contratos de eventos y con
+ms08, ms09, ms10 y ms13 antes de declararlo definitivo. No se publica al crear la
+orden; solo en transiciones posteriores.
 
 ## Eventos consumidos (con inbox por `event_id`)
 

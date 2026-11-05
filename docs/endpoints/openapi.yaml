@@ -390,18 +390,21 @@ paths:
               example:
                 ordenId: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
                 estados:
-                  - estadoNuevo: PENDIENTE
+                  - numero: 1
+                    estadoNuevo: PENDIENTE
                     actor: USUARIO
                     actorId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
                     motivo: Creación de la orden.
                     ocurridaEn: '2026-10-30T14:32:10Z'
-                  - estadoAnterior: PENDIENTE
+                  - numero: 2
+                    estadoAnterior: PENDIENTE
                     estadoNuevo: ENVIADA
                     actor: SISTEMA
                     actorId: ms04
                     motivo: OrdenLista publicado para ms05.
                     ocurridaEn: '2026-10-30T14:32:11Z'
-                  - estadoAnterior: ENVIADA
+                  - numero: 3
+                    estadoAnterior: ENVIADA
                     estadoNuevo: EN_EJECUCION
                     actor: MS05
                     actorId: ms05
@@ -617,6 +620,7 @@ components:
         - ENVIADA
         - FIRMADA_COMISIONISTA
         - EN_EJECUCION
+        - EJECUTADA
         - CANCELADA
         - RECHAZADA
         - EXPIRADA
@@ -936,16 +940,22 @@ components:
           example: 1
     TransicionEstado:
       type: object
-      required: [estadoNuevo, actor, motivo, ocurridaEn]
+      required: [numero, estadoNuevo, actor, motivo, ocurridaEn]
       properties:
+        numero:
+          type: integer
+          minimum: 1
+          description: Orden secuencial de la transición dentro de la orden.
         estadoAnterior:
           type: string
-          description: Ausente cuando es la transición inicial.
+          nullable: true
+          description: Nulo cuando es la transición inicial.
           enum:
             - PENDIENTE
             - ENVIADA
             - FIRMADA_COMISIONISTA
             - EN_EJECUCION
+            - EJECUTADA
             - CANCELADA
             - RECHAZADA
             - EXPIRADA

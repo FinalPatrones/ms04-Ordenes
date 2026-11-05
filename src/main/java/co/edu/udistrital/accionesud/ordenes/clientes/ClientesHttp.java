@@ -1,0 +1,214 @@
+package co.edu.udistrital.accionesud.ordenes.clientes;
+
+import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Adaptadores HTTP de ms02, ms03 y ms06 por la red backend (sin JWT: los endpoints son
+ * de catálogo o {@code /interno/*}). Timeouts cortos: la previsualización debe responder
+ * rápido y la saga reintenta lo que falle.
+ */
+@Configuration
+public class ClientesHttp {
+
+    static RestClient cliente(RestClient.Builder constructor, String url, Duration timeout) {
+        SimpleClientHttpRequestFactory fabrica = new SimpleClientHttpRequestFactory();
+        fabrica.setConnectTimeout(timeout);
+        fabrica.setReadTimeout(timeout);
+        return constructor.clone().baseUrl(url).requestFactory(fabrica).build();
+    }
+
+    @Bean
+    Mercados mercados(RestClient.Builder constructor, JsonMapper json,
+            @Value("${ms04.ms02.url:http://ms02:8000}") String url,
+            @Value("${ms04.clientes.timeout:4s}") Duration timeout) {
+        return new Ms02(cliente(constructor, url, timeout), json);
+    }
+
+    @Bean
+    Cotizaciones cotizaciones(RestClient.Builder constructor, JsonMapper json,
+            @Value("${ms04.ms03.url:http://ms03:8080}") String url,
+            @Value("${ms04.clientes.timeout:4s}") Duration timeout) {
+        return new Ms03(cliente(constructor, url, timeout), json);
+    }
+
+    @Bean
+    Fondos fondos(RestClient.Builder constructor, JsonMapper json,
+            @Value("${ms04.ms06.url:http://ms06:8080}") String url,
+            @Value("${ms04.clientes.timeout:4s}") Duration timeout) {
+        return new Ms06(cliente(constructor, url, timeout), json);
+    }
+
+    static <T> T llamar(String servicio, Supplier<T> llamada) {
+        try {
+            return llamada.get();
+        } catch (RestClientResponseException e) {
+            throw e;
+        } catch (RestClientException e) {
+            throw new ServicioNoDisponibleException(servicio + " no respondió", e);
+        }
+    }
+
+    static String texto(JsonNode nodo) {
+        return nodo.isNumber() ? nodo.decimalValue().toPlainString() : nodo.asString("");
+    }
+
+    /** ms02: {@code GET /acciones/{ticker}} y {@code GET /mercados/{codigo}/estado}. */
+    static class Ms02 implements Mercados {
+
+        private final RestClient http;
+        private final JsonMapper json;
+
+        Ms02(RestClient http, JsonMapper json) {
+            this.http = http;
+            this.json = json;
+        }
+
+        @Override
+        public Optional<Accion> accion(String ticker) {
+            try {
+                JsonNode a = json.readTree(llamar("ms02", () -> http.get().uri("/acciones/{t}", ticker)
+                    .retrieve().body(String.class)));
+                return Optional.of(new Accion(a.path("ticker").asString(ticker), a.path("empresa").asString(""),
+                    a.path("codigoMercado").asString(""), a.path("habilitada").asBoolean(false)));
+            } catch (RestClientResponseException e) {
+                if (e.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
+                    return Optional.empty();
+                }
+                throw new ServicioNoDisponibleException("ms02 respondió " + e.getStatusCode().value(), e);
+            }
+        }
+
+        @Override
+        public EstadoMercado estado(String mercadoCodigo) {
+            try {
+                JsonNode e = json.readTree(llamar("ms02", () -> http.get().uri("/mercados/{c}/estado", mercadoCodigo)
+                    .retrieve().body(String.class)));
+                String apertura = e.path("proximaApertura").asString("");
+                return new EstadoMercado(e.path("abierto").asBoolean(false),
+                    apertura.isBlank() ? null : Instant.parse(apertura));
+            } catch (RestClientResponseException ex) {
+                throw new ServicioNoDisponibleException("ms02 respondió " + ex.getStatusCode().value(), ex);
+            }
+        }
+    }
+
+    /** ms03: {@code GET /cotizaciones/{ticker}}. */
+    static class Ms03 implements Cotizaciones {
+
+        private final RestClient http;
+        private final JsonMapper json;
+
+        Ms03(RestClient http, JsonMapper json) {
+            this.http = http;
+            this.json = json;
+        }
+
+        @Override
+        public Optional<BigDecimal> ultimoPrecio(String ticker) {
+            try {
+                JsonNode c = json.readTree(llamar("ms03", () -> http.get().uri("/cotizaciones/{t}", ticker)
+                    .retrieve().body(String.class)));
+                String precio = texto(c.path("ultimoPrecio"));
+                return precio.isBlank() ? Optional.empty() : Optional.of(new BigDecimal(precio));
+            } catch (RestClientResponseException e) {
+                if (e.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
+                    return Optional.empty();
+                }
+                throw new ServicioNoDisponibleException("ms03 respondió " + e.getStatusCode().value(), e);
+            }
+        }
+    }
+
+    /** ms06: {@code /interno/comisiones/calcular}, {@code /interno/fondos/validar} y {@code /interno/reservas}. */
+    static class Ms06 implements Fondos {
+
+        private final RestClient http;
+        private final JsonMapper json;
+
+        Ms06(RestClient http, JsonMapper json) {
+            this.http = http;
+            this.json = json;
+        }
+
+        @Override
+        public Comision comision(String mercadoCodigo, BigDecimal base) {
+            JsonNode c = post("/interno/comisiones/calcular", Map.of("mercadoCodigo", mercadoCodigo, "base", base));
+            return new Comision(new BigDecimal(texto(c.path("base"))), new BigDecimal(texto(c.path("porcentaje"))),
+                new BigDecimal(texto(c.path("total"))));
+        }
+
+        @Override
+        public Validacion validar(UUID usuarioId, LadoOrden lado, String ticker, BigDecimal cantidad,
+                BigDecimal monto) {
+            Map<String, Object> cuerpo = new LinkedHashMap<>();
+            cuerpo.put("usuarioId", usuarioId);
+            cuerpo.put("lado", lado);
+            cuerpo.put("ticker", ticker);
+            cuerpo.put("cantidad", cantidad);
+            cuerpo.put("monto", monto);
+            JsonNode v = post("/interno/fondos/validar", cuerpo);
+            return new Validacion(v.path("suficiente").asBoolean(false), new BigDecimal(texto(v.path("disponible"))),
+                new BigDecimal(texto(v.path("requerido"))));
+        }
+
+        @Override
+        public UUID reservar(UUID ordenId, UUID usuarioId, LadoOrden lado, String ticker, String mercadoCodigo,
+                BigDecimal cantidad, BigDecimal monto) {
+            Map<String, Object> cuerpo = new LinkedHashMap<>();
+            cuerpo.put("ordenId", ordenId);
+            cuerpo.put("usuarioId", usuarioId);
+            cuerpo.put("lado", lado);
+            cuerpo.put("ticker", ticker);
+            cuerpo.put("mercadoCodigo", mercadoCodigo);
+            cuerpo.put("cantidad", cantidad);
+            cuerpo.put("monto", monto);
+            return UUID.fromString(post("/interno/reservas", cuerpo).path("reservaId").asString());
+        }
+
+        @Override
+        public void liberar(UUID reservaId) {
+            try {
+                llamar("ms06", () -> http.delete().uri("/interno/reservas/{id}", reservaId).retrieve()
+                    .toBodilessEntity());
+            } catch (RestClientResponseException e) {
+                if (e.getStatusCode().value() != HttpStatus.NOT_FOUND.value()) {
+                    throw new ServicioNoDisponibleException("ms06 respondió " + e.getStatusCode().value(), e);
+                }
+            }
+        }
+
+        private JsonNode post(String ruta, Object cuerpo) {
+            try {
+                return json.readTree(llamar("ms06", () -> http.post().uri(ruta).contentType(MediaType.APPLICATION_JSON)
+                    .body(cuerpo).retrieve().body(String.class)));
+            } catch (RestClientResponseException e) {
+                if (e.getStatusCode().value() == HttpStatus.CONFLICT.value()) {
+                    JsonNode problema = json.readTree(e.getResponseBodyAsString());
+                    throw new RechazoOrdenException(problema.path("codigo").asString("FONDOS_INSUFICIENTES"),
+                        problema.path("detail").asString("ms06 rechazó la operación"), e);
+                }
+                throw new ServicioNoDisponibleException("ms06 respondió " + e.getStatusCode().value(), e);
+            }
+        }
+    }
+}

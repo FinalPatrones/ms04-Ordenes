@@ -1,0 +1,402 @@
+package co.edu.udistrital.accionesud.ordenes.servicio;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import co.edu.udistrital.accionesud.ordenes.PruebaConPostgres;
+import co.edu.udistrital.accionesud.ordenes.clientes.Cotizaciones;
+import co.edu.udistrital.accionesud.ordenes.clientes.Fondos;
+import co.edu.udistrital.accionesud.ordenes.clientes.Fondos.Comision;
+import co.edu.udistrital.accionesud.ordenes.clientes.Fondos.Validacion;
+import co.edu.udistrital.accionesud.ordenes.clientes.Mercados;
+import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.Accion;
+import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.EstadoMercado;
+import co.edu.udistrital.accionesud.ordenes.clientes.ServicioNoDisponibleException;
+import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
+import co.edu.udistrital.accionesud.ordenes.eventos.EventoRecibido;
+import co.edu.udistrital.accionesud.ordenes.servicio.EjecucionesServicio.Resultado;
+import co.edu.udistrital.accionesud.ordenes.web.UsuarioAutenticado;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.hamcrest.Matchers;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.json.JsonMapper;
+
+/** La saga de compra y venta sobre PostgreSQL real, con ms02, ms03 y ms06 simulados. */
+@SpringBootTest
+@AutoConfigureMockMvc
+class OrdenesIntegracionTest extends PruebaConPostgres {
+
+    private static final String COMPRA_MARKET =
+        "{\"ticker\":\"aapl\",\"lado\":\"COMPRA\",\"tipo\":\"MARKET\",\"cantidad\":10}";
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private EjecucionesServicio ejecuciones;
+
+    @Autowired
+    private OrdenServicio ordenServicio;
+
+    @Autowired
+    private co.edu.udistrital.accionesud.ordenes.repositorio.SagaRepositorio saga;
+
+    private SagaProgramada programada;
+
+    @Autowired
+    private JdbcClient jdbc;
+
+    @Autowired
+    private JsonMapper json;
+
+    @MockitoBean
+    private Mercados mercados;
+
+    @MockitoBean
+    private Cotizaciones cotizaciones;
+
+    @MockitoBean
+    private Fondos fondos;
+
+    private UUID usuario;
+    private final UUID reserva = UUID.randomUUID();
+
+    @BeforeEach
+    void preparar() {
+        usuario = UUID.randomUUID();
+        when(mercados.accion(anyString())).thenAnswer(i -> Optional.of(
+            new Accion(i.getArgument(0), "Empresa " + i.getArgument(0), "NASDAQ", true)));
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        when(cotizaciones.ultimoPrecio(anyString())).thenReturn(Optional.of(new BigDecimal("200")));
+        when(fondos.comision(anyString(), any())).thenAnswer(i -> {
+            BigDecimal base = i.getArgument(1);
+            return new Comision(base, new BigDecimal("2.00"),
+                base.multiply(new BigDecimal("0.02")).setScale(2, RoundingMode.HALF_UP));
+        });
+        when(fondos.validar(any(), any(), anyString(), any(), any()))
+            .thenReturn(new Validacion(true, new BigDecimal("10000"), BigDecimal.ZERO));
+        when(fondos.reservar(any(), any(), any(), anyString(), anyString(), any(), any())).thenReturn(reserva);
+        programada = new SagaProgramada(saga, ordenServicio, mercados, java.time.Clock.systemUTC());
+    }
+
+    // ------------------------------------------------------------------ ayudas
+
+    private MockHttpServletRequestBuilder como(MockHttpServletRequestBuilder p) {
+        return p.header(UsuarioAutenticado.CABECERA_ID, usuario.toString())
+            .header(UsuarioAutenticado.CABECERA_ROLES, "INVERSIONISTA")
+            .header(UsuarioAutenticado.CABECERA_ESTADO, "ACTIVO");
+    }
+
+    private String crear(String cuerpo) throws Exception {
+        String r = mvc.perform(como(post("/ordenes")).contentType(MediaType.APPLICATION_JSON).content(cuerpo))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return json.readTree(r).path("id").stringValue();
+    }
+
+    private String estado(String orden) {
+        return jdbc.sql("SELECT estado FROM orden WHERE id = CAST(:id AS UUID)").param("id", orden)
+            .query(String.class).single();
+    }
+
+    private List<String> outbox(String orden) {
+        return jdbc.sql("SELECT tipo_evento FROM outbox WHERE agregado_id = CAST(:id AS UUID) ORDER BY creado_en, id")
+            .param("id", orden).query(String.class).list();
+    }
+
+    private Resultado evento(String tipo, String orden, Map<String, Object> datos) {
+        Map<String, Object> cuerpo = new LinkedHashMap<>();
+        cuerpo.put("eventId", UUID.randomUUID().toString());
+        cuerpo.put("tipo", tipo);
+        cuerpo.put("productor", "ms05");
+        cuerpo.put("ordenId", orden);
+        cuerpo.putAll(datos);
+        return ejecuciones.procesar(EventoRecibido.de(json.valueToTree(cuerpo)));
+    }
+
+    private static Map<String, Object> ejecucion(String cantidad, String precio) {
+        return Map.of("cantidadEjecutada", cantidad, "precioEjecucion", precio, "ejecucionId",
+            UUID.randomUUID().toString(), "ejecutadaEn", "2026-11-05T14:31:02Z");
+    }
+
+    // ------------------------------------------------------------------ previsualización
+
+    @Test
+    void previsualizaUnaCompraAMercadoConComisionYMargen() throws Exception {
+        mvc.perform(como(post("/ordenes/previsualizar")).contentType(MediaType.APPLICATION_JSON)
+                .content(COMPRA_MARKET))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.ticker").value("AAPL"))
+            .andExpect(jsonPath("$.valorEstimado").value(2000.00))
+            .andExpect(jsonPath("$.comision").value(40.00))
+            .andExpect(jsonPath("$.totalEstimado").value(2040.00))
+            .andExpect(jsonPath("$.montoAReservar").value(2142.00))
+            .andExpect(jsonPath("$.suficiente").value(true))
+            .andExpect(jsonPath("$.avisos[0]").value(Matchers.containsString("5 %")));
+    }
+
+    @Test
+    void previsualizaUnaVentaLimitSinReservarDinero() throws Exception {
+        mvc.perform(como(post("/ordenes/previsualizar")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticker\":\"MSFT\",\"lado\":\"VENTA\",\"tipo\":\"LIMIT\",\"cantidad\":3,"
+                    + "\"precioLimite\":430}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.valorEstimado").value(1290.00))
+            .andExpect(jsonPath("$.totalEstimado").value(1264.20))
+            .andExpect(jsonPath("$.montoAReservar").doesNotExist());
+    }
+
+    @Test
+    void rechazaDatosQueNoSePuedenOperar() throws Exception {
+        mvc.perform(como(post("/ordenes/previsualizar")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticker\":\"AAPL\",\"lado\":\"COMPRA\",\"tipo\":\"LIMIT\",\"cantidad\":1}"))
+            .andExpect(status().isUnprocessableContent())
+            .andExpect(jsonPath("$.codigo").value("DATOS_INVALIDOS"));
+        mvc.perform(como(post("/ordenes/previsualizar")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticker\":\"AAPL\",\"lado\":\"COMPRA\",\"tipo\":\"STOP_LOSS\",\"cantidad\":1}"))
+            .andExpect(status().isUnprocessableContent());
+        mvc.perform(como(post("/ordenes/previsualizar")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticker\":\"AAPL\",\"lado\":\"COMPRA\",\"tipo\":\"MARKET\",\"cantidad\":1.5}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.errores.cantidad").exists());
+        when(mercados.accion("ZZZZ")).thenReturn(Optional.empty());
+        mvc.perform(como(post("/ordenes/previsualizar")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticker\":\"ZZZZ\",\"lado\":\"COMPRA\",\"tipo\":\"MARKET\",\"cantidad\":1}"))
+            .andExpect(status().isUnprocessableContent())
+            .andExpect(jsonPath("$.codigo").value("ACCION_NO_DISPONIBLE"));
+        when(cotizaciones.ultimoPrecio("NOPX")).thenReturn(Optional.empty());
+        mvc.perform(como(post("/ordenes/previsualizar")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticker\":\"NOPX\",\"lado\":\"COMPRA\",\"tipo\":\"MARKET\",\"cantidad\":1}"))
+            .andExpect(status().isServiceUnavailable());
+        mvc.perform(post("/ordenes/previsualizar").contentType(MediaType.APPLICATION_JSON).content(COMPRA_MARKET))
+            .andExpect(status().isUnauthorized());
+    }
+
+    // ------------------------------------------------------------------ saga de compra
+
+    @Test
+    void conElMercadoAbiertoReservaEnviaYPublicaOrdenLista() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+        verify(fondos).reservar(eq(UUID.fromString(orden)), eq(usuario), eq(LadoOrden.COMPRA), eq("AAPL"),
+            eq("NASDAQ"), any(), eq(new BigDecimal("2142.00")));
+        assertThat(outbox(orden)).containsExactlyInAnyOrder("OrdenEstadoCambiado", "OrdenCreada",
+            "OrdenEstadoCambiado", "OrdenLista");
+        String lista = jdbc.sql("SELECT payload::text FROM outbox WHERE agregado_id = CAST(:id AS UUID) "
+            + "AND tipo_evento = 'OrdenLista'").param("id", orden).query(String.class).single();
+        var cuerpo = json.readTree(lista);
+        assertThat(cuerpo.path("clientOrderId").stringValue()).isEqualTo(orden);
+        assertThat(cuerpo.path("reservaId").stringValue()).isEqualTo(reserva.toString());
+        assertThat(cuerpo.path("cantidad").stringValue()).isEqualTo("10");
+
+        mvc.perform(como(get("/ordenes/" + orden)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado").value("ENVIADA"))
+            .andExpect(jsonPath("$.montoEstimado").value(2040.00))
+            .andExpect(jsonPath("$.encolada").value(false));
+        mvc.perform(como(get("/ordenes/" + orden + "/estados")))
+            .andExpect(jsonPath("$.estados.length()").value(2))
+            .andExpect(jsonPath("$.estados[1].estadoNuevo").value("ENVIADA"));
+    }
+
+    @Test
+    void laMismaClaveDeIdempotenciaNoDuplicaLaOrden() throws Exception {
+        String primera = json.readTree(mvc.perform(como(post("/ordenes")).header("Idempotency-Key", "k-1")
+                .contentType(MediaType.APPLICATION_JSON).content(COMPRA_MARKET))
+            .andReturn().getResponse().getContentAsString()).path("id").stringValue();
+        String segunda = json.readTree(mvc.perform(como(post("/ordenes")).header("Idempotency-Key", "k-1")
+                .contentType(MediaType.APPLICATION_JSON).content(COMPRA_MARKET))
+            .andReturn().getResponse().getContentAsString()).path("id").stringValue();
+        assertThat(segunda).isEqualTo(primera);
+        verify(fondos, times(1)).reservar(any(), any(), any(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void sinSaldoNoSeCreaLaOrden() throws Exception {
+        when(fondos.validar(any(), any(), anyString(), any(), any()))
+            .thenReturn(new Validacion(false, new BigDecimal("100.00"), new BigDecimal("2142.00")));
+        mvc.perform(como(post("/ordenes")).contentType(MediaType.APPLICATION_JSON).content(COMPRA_MARKET))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.codigo").value("FONDOS_INSUFICIENTES"));
+        mvc.perform(como(post("/ordenes")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticker\":\"AAPL\",\"lado\":\"VENTA\",\"tipo\":\"MARKET\",\"cantidad\":10}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.codigo").value("ACCIONES_INSUFICIENTES"));
+        mvc.perform(como(get("/ordenes"))).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void unRestringidoNoCreaOrdenes() throws Exception {
+        mvc.perform(post("/ordenes").header(UsuarioAutenticado.CABECERA_ID, usuario.toString())
+                .header(UsuarioAutenticado.CABECERA_ROLES, "INVERSIONISTA")
+                .header(UsuarioAutenticado.CABECERA_ESTADO, "OPERACIONES_RESTRINGIDAS")
+                .contentType(MediaType.APPLICATION_JSON).content(COMPRA_MARKET))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.codigo").value("SIN_PERMISO"));
+    }
+
+    @Test
+    void siMs06RechazaLaReservaLaOrdenQuedaRechazada() throws Exception {
+        when(fondos.reservar(any(), any(), any(), anyString(), anyString(), any(), any()))
+            .thenThrow(new RechazoOrdenException("FONDOS_INSUFICIENTES", "Saldo insuficiente"));
+        String orden = crear(COMPRA_MARKET);
+        assertThat(estado(orden)).isEqualTo("RECHAZADA");
+        assertThat(outbox(orden)).doesNotContain("OrdenLista");
+    }
+
+    @Test
+    void siMs06NoRespondeSeReintentaYAlFinalSeRechaza() throws Exception {
+        when(fondos.reservar(any(), any(), any(), anyString(), anyString(), any(), any()))
+            .thenThrow(new ServicioNoDisponibleException("ms06 no respondió", null));
+        String orden = crear(COMPRA_MARKET);
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+        for (int i = 0; i < 3; i++) {
+            ordenServicio.avanzar(UUID.fromString(orden));
+        }
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+        ordenServicio.avanzar(UUID.fromString(orden));
+        assertThat(estado(orden)).isEqualTo("RECHAZADA");
+    }
+
+    // ------------------------------------------------------------------ mercado cerrado
+
+    @Test
+    void conElMercadoCerradoExigeConfirmarYLuegoLaLiberaAlAbrir() throws Exception {
+        Instant apertura = Instant.now().plus(10, ChronoUnit.HOURS);
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, apertura));
+
+        mvc.perform(como(post("/ordenes")).contentType(MediaType.APPLICATION_JSON).content(COMPRA_MARKET))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.codigo").value("CONFIRMAR_ENCOLADO"));
+
+        String orden = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+        mvc.perform(como(get("/ordenes/pendientes")))
+            .andExpect(jsonPath("$[0].encolada").value(true));
+        verify(fondos, never()).reservar(any(), any(), any(), anyString(), anyString(), any(), any());
+
+        // Aún cerrado: el programador no la toca.
+        programada.ejecutar();
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+
+        // MercadoAbierto adelanta la liberación y el programador la envía.
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        assertThat(evento("MercadoAbierto", orden, Map.of("mercadoCodigo", "NASDAQ"))).isEqualTo(Resultado.APLICADO);
+        programada.ejecutar();
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+    }
+
+    @Test
+    void seCancelaUnaOrdenEnColaPeroNoUnaYaEnviada() throws Exception {
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, Instant.now().plusSeconds(3600)));
+        String enCola = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
+        mvc.perform(como(post("/ordenes/" + enCola + "/cancelar")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado").value("CANCELADA"))
+            .andExpect(jsonPath("$.encolada").value(false));
+        assertThat(outbox(enCola)).contains("OrdenCancelada");
+
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        String enviada = crear(COMPRA_MARKET);
+        mvc.perform(como(post("/ordenes/" + enviada + "/cancelar")))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.codigo").value("NO_CANCELABLE"));
+    }
+
+    // ------------------------------------------------------------------ ejecuciones de ms05
+
+    @Test
+    void ejecucionParcialYTotalLlevanLaOrdenAEjecutada() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+
+        assertThat(evento("OrdenEjecucionParcial", orden, ejecucion("4", "199.50"))).isEqualTo(Resultado.APLICADO);
+        assertThat(estado(orden)).isEqualTo("EN_EJECUCION");
+        mvc.perform(como(get("/ordenes/" + orden))).andExpect(jsonPath("$.cantidadEjecutada").value(4));
+
+        Map<String, Object> ultima = new LinkedHashMap<>(ejecucion("6", "200.50"));
+        ultima.put("eventId", UUID.randomUUID().toString());
+        ultima.put("tipo", "OrdenEjecutada");
+        ultima.put("ordenId", orden);
+        EventoRecibido mismo = EventoRecibido.de(json.valueToTree(ultima));
+        assertThat(ejecuciones.procesar(mismo)).isEqualTo(Resultado.APLICADO);
+        assertThat(ejecuciones.procesar(mismo)).isEqualTo(Resultado.REPETIDO);
+        assertThat(estado(orden)).isEqualTo("EJECUTADA");
+
+        mvc.perform(como(get("/ordenes/" + orden)))
+            .andExpect(jsonPath("$.cantidadEjecutada").value(10))
+            .andExpect(jsonPath("$.precioPromedio").value(200.1));
+        mvc.perform(como(get("/ordenes")).param("estado", "EJECUTADA"))
+            .andExpect(jsonPath("$[0].id").value(orden));
+        mvc.perform(como(get("/ordenes")).param("ticker", "aapl"))
+            .andExpect(jsonPath("$[0].ticker").value("AAPL"));
+        // Una orden terminada ignora eventos tardíos.
+        assertThat(evento("OrdenRechazada", orden, Map.of("motivo", "tarde"))).isEqualTo(Resultado.IGNORADO);
+    }
+
+    @Test
+    void unRechazoDelBrokerOUnaFallaDeEnvioCierranLaOrden() throws Exception {
+        String rechazada = crear(COMPRA_MARKET);
+        evento("OrdenRechazada", rechazada, Map.of("origen", "BROKER", "motivo", "insufficient buying power"));
+        assertThat(estado(rechazada)).isEqualTo("RECHAZADA");
+        mvc.perform(como(get("/ordenes/" + rechazada)))
+            .andExpect(jsonPath("$.motivo").value(Matchers.containsString("insufficient buying power")));
+
+        String fallida = crear(COMPRA_MARKET);
+        evento("OrdenRechazada", fallida, Map.of("origen", "ENVIO", "motivo", "sin cuenta en el broker"));
+        assertThat(estado(fallida)).isEqualTo("FALLIDA");
+
+        String parcial = crear(COMPRA_MARKET);
+        evento("OrdenEjecucionParcial", parcial, ejecucion("2", "200"));
+        evento("OrdenRechazada", parcial, Map.of("origen", "BROKER", "motivo", "expired"));
+        assertThat(estado(parcial)).isEqualTo("CANCELADA");
+
+        assertThat(evento("OrdenEjecutada", UUID.randomUUID().toString(), ejecucion("1", "1")))
+            .isEqualTo(Resultado.IGNORADO);
+        assertThat(evento("UsuarioEstadoCambiado", rechazada, Map.of())).isEqualTo(Resultado.IGNORADO);
+    }
+
+    @Test
+    void cadaUsuarioSoloVeSusOrdenes() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        usuario = UUID.randomUUID();
+        mvc.perform(como(get("/ordenes/" + orden))).andExpect(status().isNotFound());
+        mvc.perform(como(get("/ordenes/" + orden + "/estados"))).andExpect(status().isNotFound());
+        mvc.perform(como(get("/ordenes/pendientes"))).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void laDocumentacionIncluyeLasRutas() throws Exception {
+        mvc.perform(get("/docs/openapi.json"))
+            .andExpect(status().isOk())
+            .andExpect(content().string(Matchers.containsString("/ordenes/previsualizar")));
+    }
+}

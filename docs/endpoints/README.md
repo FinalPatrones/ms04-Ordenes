@@ -126,9 +126,12 @@ Gateway bajo `/api` y exigen JWT emitido por ms01.
 
 - `GET /api/ordenes/{id}/estados`
 - Ruta: `id` (UUID de la orden).
-- Respuesta `200`: `ordenId` y `estados[]` con `estadoAnterior`, `estadoNuevo`,
-  `actor`, `actorId`, `motivo`, `ocurridaEn`.
+- Respuesta `200`: `ordenId` y `estados[]` con `numero` secuencial por orden,
+  `estadoAnterior` (nulo en la transición inicial), `estadoNuevo`, `actor`,
+  `actorId`, `motivo`, `ocurridaEn`.
 - Errores: `401`, `403`, `404`.
+- Implementado en S4-04; cada transición posterior guarda además el evento
+  `OrdenEstadoCambiado` en el outbox.
 
 ### Segunda autorización
 
@@ -146,13 +149,16 @@ Gateway bajo `/api` y exigen JWT emitido por ms01.
 - Ruta: `id` (UUID de la orden).
 - Cuerpo: `motivo` (obligatorio, máximo 500 caracteres).
 - Comportamiento: valida con ms05 el estado externo antes de cancelar en el broker.
+- Para `ENVIADA → CANCELADA`, esa verificación debe confirmar que el broker aún
+  no aceptó la orden. Para `EN_EJECUCION → CANCELADA`, debe confirmar que se
+  conserva el remanente; las ejecuciones parciales no crean una transición.
 - Respuesta `200`: orden con `estado: "CANCELADA"`.
 - Errores: `400`, `401`, `403`, `404`, `409`, `422`, `503`.
 
 ## Estados de la orden
 
-`PENDIENTE`, `ENVIADA`, `FIRMADA_COMISIONISTA`, `EN_EJECUCION`, `CANCELADA`,
-`RECHAZADA`, `EXPIRADA`, `EN_REVISION`, `FALLIDA`, `DETENIDA`.
+`PENDIENTE`, `FIRMADA_COMISIONISTA`, `ENVIADA`, `EN_EJECUCION`, `EJECUTADA`,
+`CANCELADA`, `RECHAZADA`, `EXPIRADA`, `EN_REVISION`, `FALLIDA`, `DETENIDA`.
 
 ## Errores comunes
 

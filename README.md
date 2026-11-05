@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Java · Spring Boot |
 | Almacenamiento | db01 PostgreSQL (`bd_ordenes`) · db02 réplica (lecturas del historial) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
+| Estado | S4-04: máquina de estados, historial y outbox implementados; resto del alcance pendiente |
 
 ## Qué hace
 
@@ -33,7 +33,7 @@ Una orden mal validada o en un estado imposible significa dinero perdido o una o
 
 **Stack previsto**
 
-- Spring Boot con Spring Data JPA (transacciones ACID) y **Spring Statemachine** para los estados y transiciones.
+- Spring Boot con Spring Data JPA (transacciones ACID) y una matriz explícita `TransicionesOrden` como única fuente de verdad de los estados y transiciones.
 - `BigDecimal` en un objeto de valor `Dinero`.
 - Spring AMQP para RabbitMQ (inf02, vhost `/critico`).
 - **Arquitectura hexagonal:** el dominio se prueba sin RabbitMQ, sin base de datos y sin Alpaca.
@@ -53,6 +53,10 @@ Una orden mal validada o en un estado imposible significa dinero perdido o una o
 **Fuera de horario:** la orden se guarda en db01 como encolada y la saga arranca al recibir `MercadoAbierto`. **No espera dentro de RabbitMQ.**
 
 **Consistencia:** outbox transaccional para todos sus eventos (el evento sale si y solo si la orden se guardó) e **inbox** por `event_id` para no aplicar dos veces un evento duplicado.
+
+**Historial:** las transiciones tienen un número secuencial por orden. La migración `V2__historial_estados_append_only.sql`, el mapeo JPA y un trigger de PostgreSQL impiden modificar o borrar el historial.
+
+**Cancelación condicionada:** `ENVIADA → CANCELADA` exige que el estado del broker haya sido verificado y que la orden aún no haya sido aceptada. `EN_EJECUCION → CANCELADA` exige confirmar que se conserva el remanente; las ejecuciones parciales no constituyen una transición adicional.
 
 **Lecturas:** lo recién escrito y las validaciones van al primario (db01); el historial pesado va a la réplica (db02).
 
@@ -82,13 +86,13 @@ Una orden mal validada o en un estado imposible significa dinero perdido o una o
 
 ## Pendientes
 
-- **Estados de la orden:** el catálogo lista 10 (Pendiente, Enviada, Firmada por Comisionista, En Ejecución, Cancelada, Rechazada, Expirada, En Revisión, Fallida, Detenida), mientras que los requerimientos oficiales definen 11. Hay que alinearlos con el documento de requerimientos antes de modelar la máquina de estados.
+- **Contrato de `OrdenEstadoCambiado`:** el payload implementado en S4-04 usa el sobre común y los campos `ordenId`, `usuarioId`, `estadoAnterior`, `estadoNuevo`, `actor`, `actorId` y `motivo`; falta un contrato detallado y la confirmación formal de los consumidores.
 - **PV-03:** tipos de orden que Alpaca soporta de forma nativa (limit, stop, take profit, trailing stop).
 - Tensión con los requerimientos: CU-12 (disparo interno de órdenes condicionales) frente a DT-04 (órdenes nativas en el broker).
 
 ## Ejecución local
 
-Esqueleto generado con Spring Initializr: Spring Boot 4.1.1, Maven, Java 17 (dependencias iniciales: web, validation, actuator). Las demás librerías del stack previsto se agregan cuando se implementen.
+Spring Boot 4.1.1, Maven, Java 17. S4-04 agrega Spring Data JPA, Flyway, PostgreSQL y Spring AMQP sobre el esqueleto inicial.
 
 ```bash
 ./mvnw test              # pruebas
