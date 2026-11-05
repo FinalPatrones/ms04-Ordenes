@@ -1,6 +1,6 @@
 # Contratos — ms04 Órdenes
 
-> **Estado: borrador.** Solo se enuncian los endpoints y eventos que debe tener el servicio. Los esquemas de petición y respuesta, los códigos de error y el versionado se definirán durante el desarrollo.
+> **Estado (5-nov):** implementados previsualizar, crear (con `Idempotency-Key`), historial, pendientes, detalle, estados y cancelar (antes del broker). Esquemas en `/docs/openapi.json` (por la IP: `/ms04/docs/`). Errores RFC 9457 con `codigo`: `FONDOS_INSUFICIENTES`, `ACCIONES_INSUFICIENTES`, `CONFIRMAR_ENCOLADO`, `ACCION_NO_DISPONIBLE`, `DATOS_INVALIDOS`, `SIN_PERMISO`, `NO_CANCELABLE`. Pendiente: `autorizar` y la cancelación en el broker (S5).
 
 **Convenciones de rutas**
 
@@ -26,7 +26,9 @@
 |---|---|---|
 | ms06 | `POST /interno/fondos/validar` | Validar fondos (compra) o acciones (venta). |
 | ms06 | `POST /interno/comisiones/calcular` | Comisión para la previsualización y la orden. |
-| ms06 | `POST, DELETE /interno/reservas` | Crear o liberar la reserva de la saga. |
+| ms06 | `POST /interno/reservas`, `DELETE /interno/reservas/{id}` | Crear o liberar la reserva de la saga. |
+| ms02 | `GET /acciones/{ticker}`, `GET /mercados/{codigo}/estado` | Acción habilitada, mercado y horario. |
+| ms03 | `GET /cotizaciones/{ticker}` | Precio de referencia de las órdenes a mercado. |
 | ms05 | `GET /interno/ordenes/{id}/estado-externo` | Confirmar el estado en el broker antes de cancelar. |
 | ms05 | `POST /interno/ordenes/{id}/cancelar` | Solicitar la cancelación en el broker. |
 
