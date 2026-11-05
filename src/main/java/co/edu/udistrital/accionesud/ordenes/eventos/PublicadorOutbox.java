@@ -79,6 +79,8 @@ public class PublicadorOutbox {
         propiedades.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
         propiedades.setTimestamp(Date.from(evento.getCreadoEn()));
         propiedades.setAppId(FabricaEventos.PRODUCTOR);
+        // Saga: correlation_id = ordenId (contratos de eventos §1.1).
+        propiedades.setCorrelationId(evento.getAgregadoId().toString());
         return new Message(evento.getPayload().getBytes(StandardCharsets.UTF_8), propiedades);
     }
 }

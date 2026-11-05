@@ -74,8 +74,24 @@ public class OrdenEstadoServicio {
         Orden orden = buscar(ordenId);
         EstadoOrden anterior = orden.getEstado();
         Instant ahora = reloj.instant();
-        orden.cambiarEstado(nuevo, actor, actorId, motivo, ahora, contexto);
+        TransicionEstado transicion = orden.cambiarEstado(nuevo, actor, actorId, motivo, ahora, contexto);
         ordenes.save(orden);
+        publicarCambio(orden, anterior, transicion, ahora);
+        return orden;
+    }
+
+    /** E10 de la creación (estado anterior nulo): la orden ya trae su primera transición. */
+    @Transactional
+    public void publicarCreacion(Orden orden) {
+        TransicionEstado primera = orden.getTransiciones().get(0);
+        publicarCambio(orden, null, primera, primera.getOcurridaEn());
+    }
+
+    private void publicarCambio(Orden orden, EstadoOrden anterior, TransicionEstado transicion, Instant ahora) {
+        EstadoOrden nuevo = transicion.getEstadoNuevo();
+        ActorOrden actor = transicion.getActor();
+        String actorId = transicion.getActorId();
+        String motivo = transicion.getMotivo();
 
         Map<String, Object> datos = new LinkedHashMap<>();
         datos.put("ordenId", orden.getId().toString());
@@ -85,8 +101,12 @@ public class OrdenEstadoServicio {
         datos.put("actor", actor.name());
         datos.put("actorId", actorId);
         datos.put("motivo", motivo);
+        datos.put("ticker", orden.getTicker());
+        datos.put("lado", orden.getLado() == null ? null : orden.getLado().name());
+        datos.put("actorTipo", actor == ActorOrden.USUARIO ? "USUARIO"
+            : actor == ActorOrden.MS05 ? "BROKER" : "SISTEMA");
+        datos.put("secuencia", transicion.getNumero());
         outbox.save(fabrica.nuevo(EVENTO_ESTADO_CAMBIADO, "Orden", orden.getId(), datos, ahora));
-        return orden;
     }
 
     @Transactional(readOnly = true)

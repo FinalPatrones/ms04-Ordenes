@@ -8,8 +8,8 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 @ConfigurationPropertiesScan
 public class Ms04OrdenesApplication {
 
-	public static void main(String[] args) {
-		SpringApplication.run(Ms04OrdenesApplication.class, args);
-	}
+    public static void main(String[] args) {
+        SpringApplication.run(Ms04OrdenesApplication.class, args);
+    }
 
 }

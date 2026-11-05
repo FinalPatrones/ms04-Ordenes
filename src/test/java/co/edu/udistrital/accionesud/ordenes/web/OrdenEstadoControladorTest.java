@@ -8,7 +8,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import co.edu.udistrital.accionesud.ordenes.dominio.ActorOrden;
-import co.edu.udistrital.accionesud.ordenes.dominio.EstadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.Orden;
 import co.edu.udistrital.accionesud.ordenes.dominio.OrdenNoEncontradaException;
 import co.edu.udistrital.accionesud.ordenes.servicio.OrdenEstadoServicio;

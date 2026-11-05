@@ -1,0 +1,129 @@
+package co.edu.udistrital.accionesud.ordenes.servicio;
+
+import co.edu.udistrital.accionesud.ordenes.dominio.ActorOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.EstadoOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.Orden;
+import co.edu.udistrital.accionesud.ordenes.eventos.EventoRecibido;
+import co.edu.udistrital.accionesud.ordenes.repositorio.OrdenRepositorio;
+import co.edu.udistrital.accionesud.ordenes.repositorio.SagaRepositorio;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Efecto en ms04 de los eventos de ms05 y ms02, con inbox en la misma transacción:
+ * <ul>
+ *   <li>{@code OrdenEjecucionParcial}: registra la ejecución; ENVIADA → EN_EJECUCION.</li>
+ *   <li>{@code OrdenEjecutada}: registra la última ejecución; → EJECUTADA.</li>
+ *   <li>{@code OrdenRechazada}: ENVIADA → RECHAZADA (broker) o FALLIDA (falla de envío);
+ *       si ya se ejecutó una parte, CANCELADA conservando lo ejecutado.</li>
+ *   <li>{@code MercadoAbierto}: libera las encoladas de ese mercado.</li>
+ * </ul>
+ * Un evento de una orden ya terminada se ignora (no se garantiza el orden de llegada).
+ */
+@Service
+public class EjecucionesServicio {
+
+    private static final Logger LOG = LoggerFactory.getLogger(EjecucionesServicio.class);
+    private static final String MS05 = "ms05";
+
+    private final OrdenRepositorio ordenes;
+    private final SagaRepositorio saga;
+    private final OrdenEstadoServicio estados;
+    private final Clock reloj;
+
+    public EjecucionesServicio(OrdenRepositorio ordenes, SagaRepositorio saga, OrdenEstadoServicio estados,
+            Clock reloj) {
+        this.ordenes = ordenes;
+        this.saga = saga;
+        this.estados = estados;
+        this.reloj = reloj;
+    }
+
+    /** Resultado para el log. */
+    public enum Resultado {
+        APLICADO,
+        REPETIDO,
+        IGNORADO
+    }
+
+    @Transactional
+    public Resultado procesar(EventoRecibido evento) {
+        Instant ahora = reloj.instant();
+        if (!saga.registrarInbox(evento.eventId(), evento.tipo(), ahora)) {
+            return Resultado.REPETIDO;
+        }
+        return switch (evento.tipo()) {
+            case "OrdenEjecucionParcial" -> ejecucion(evento, false, ahora);
+            case "OrdenEjecutada" -> ejecucion(evento, true, ahora);
+            case "OrdenRechazada" -> rechazo(evento, ahora);
+            case "MercadoAbierto" -> {
+                LOG.info("MercadoAbierto {}: {} órdenes en cola liberadas", evento.texto("mercadoCodigo"),
+                    saga.adelantar(evento.texto("mercadoCodigo"), ahora));
+                yield Resultado.APLICADO;
+            }
+            default -> Resultado.IGNORADO;
+        };
+    }
+
+    private Resultado ejecucion(EventoRecibido e, boolean ultima, Instant ahora) {
+        Orden orden = ordenes.findById(e.uuid("ordenId")).orElse(null);
+        if (orden == null || orden.getEstado().esFinal()) {
+            return Resultado.IGNORADO;
+        }
+        BigDecimal cantidad = e.decimal("cantidadEjecutada");
+        BigDecimal precio = e.decimal("precioEjecucion");
+        saga.registrarEjecucion(orden.getId(), e.eventId(), e.textoOpcional("ejecucionId"), cantidad, precio,
+            instante(e.textoOpcional("ejecutadaEn"), ahora));
+        String detalle = cantidad.stripTrailingZeros().toPlainString() + " a USD " + precio.toPlainString();
+        if (orden.getEstado() == EstadoOrden.ENVIADA) {
+            estados.cambiarEstado(orden.getId(), EstadoOrden.EN_EJECUCION, ActorOrden.MS05, MS05,
+                ultima ? "El broker aceptó la orden." : "Ejecución parcial: " + detalle + ".");
+        }
+        if (ultima) {
+            estados.cambiarEstado(orden.getId(), EstadoOrden.EJECUTADA, ActorOrden.MS05, MS05,
+                "Orden ejecutada; última ejecución " + detalle + ".");
+            saga.paso(orden.getId(), "TERMINADA", ahora);
+        } else {
+            saga.paso(orden.getId(), "LIQUIDAR", ahora);
+        }
+        return Resultado.APLICADO;
+    }
+
+    private Resultado rechazo(EventoRecibido e, Instant ahora) {
+        Orden orden = ordenes.findById(e.uuid("ordenId")).orElse(null);
+        if (orden == null || orden.getEstado().esFinal()) {
+            return Resultado.IGNORADO;
+        }
+        String motivo = e.textoOpcional("motivo");
+        String texto = "Rechazada por el broker: " + (motivo == null ? "sin detalle" : motivo);
+        if (orden.getEstado() == EstadoOrden.EN_EJECUCION) {
+            estados.cancelarRemanente(orden.getId(), ActorOrden.MS05, MS05,
+                "El broker cerró la orden con una parte ejecutada: " + (motivo == null ? "sin detalle" : motivo));
+        } else if (orden.getEstado() == EstadoOrden.ENVIADA) {
+            boolean envio = "ENVIO".equals(e.textoOpcional("origen"));
+            estados.cambiarEstado(orden.getId(), envio ? EstadoOrden.FALLIDA : EstadoOrden.RECHAZADA,
+                ActorOrden.MS05, MS05, envio ? "No se pudo enviar al broker: " + motivo : texto);
+        } else {
+            return Resultado.IGNORADO;
+        }
+        saga.paso(orden.getId(), "TERMINADA", ahora);
+        return Resultado.APLICADO;
+    }
+
+    private static Instant instante(String texto, Instant porDefecto) {
+        if (texto == null) {
+            return porDefecto;
+        }
+        try {
+            return Instant.parse(texto);
+        } catch (DateTimeParseException e) {
+            return porDefecto;
+        }
+    }
+}

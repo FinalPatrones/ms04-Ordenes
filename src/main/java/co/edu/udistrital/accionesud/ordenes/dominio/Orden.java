@@ -10,6 +10,7 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,9 +43,45 @@ public class Orden {
     @Version
     private Long version;
 
+    @Column(name = "comisionista_id")
+    private UUID comisionistaId;
+
+    @Column(name = "mercado_codigo", length = 10)
+    private String mercadoCodigo;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private LadoOrden lado;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private TipoOrden tipo;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private Vigencia vigencia;
+
+    @Column(precision = 18, scale = 6)
+    private BigDecimal cantidad;
+
+    @Column(name = "precio_limite", precision = 18, scale = 4)
+    private BigDecimal precioLimite;
+
+    @Column(name = "clave_idempotencia", length = 80)
+    private String claveIdempotencia;
+
+    @Column(name = "monto_estimado", precision = 18, scale = 2)
+    private BigDecimal montoEstimado;
+
+    @Column(name = "comision_estimada", precision = 18, scale = 2)
+    private BigDecimal comisionEstimada;
+
+    @Column(name = "reserva_id")
+    private UUID reservaId;
+
     @OneToMany(mappedBy = "orden", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     @OrderBy("numero ASC")
-    private List<TransicionEstado> transiciones = new ArrayList<>();
+    private final List<TransicionEstado> transiciones = new ArrayList<>();
 
     protected Orden() {
     }
@@ -63,6 +100,28 @@ public class Orden {
         Orden orden = new Orden(UUID.randomUUID(), usuarioId, ticker, ahora);
         orden.registrar(null, EstadoOrden.PENDIENTE, actor, actorId, motivo, ahora);
         return orden;
+    }
+
+    /** Orden confirmada por el usuario (S4-06, S4-09): queda PENDIENTE con su previsualización. */
+    public static Orden crear(DatosOrden datos, Instant ahora) {
+        Orden orden = new Orden(UUID.randomUUID(), datos.usuarioId(), datos.ticker(), ahora);
+        orden.mercadoCodigo = Objects.requireNonNull(datos.mercadoCodigo(), "mercadoCodigo");
+        orden.lado = Objects.requireNonNull(datos.lado(), "lado");
+        orden.tipo = Objects.requireNonNull(datos.tipo(), "tipo");
+        orden.vigencia = Objects.requireNonNull(datos.vigencia(), "vigencia");
+        orden.cantidad = Objects.requireNonNull(datos.cantidad(), "cantidad");
+        orden.precioLimite = datos.precioLimite();
+        orden.montoEstimado = datos.montoEstimado();
+        orden.comisionEstimada = datos.comisionEstimada();
+        orden.claveIdempotencia = datos.claveIdempotencia();
+        orden.registrar(null, EstadoOrden.PENDIENTE, ActorOrden.USUARIO, datos.usuarioId().toString(),
+            "Orden confirmada por el usuario.", ahora);
+        return orden;
+    }
+
+    /** ms06 confirmó la reserva de la saga. */
+    public void asignarReserva(UUID reserva) {
+        this.reservaId = Objects.requireNonNull(reserva, "reserva");
     }
 
     public TransicionEstado cambiarEstado(EstadoOrden siguiente, ActorOrden actor, String actorId,
@@ -86,20 +145,26 @@ public class Orden {
     private static void validarCondicionesEspeciales(EstadoOrden anterior, EstadoOrden siguiente,
             ContextoTransicionOrden contexto) {
         Objects.requireNonNull(contexto, "contexto");
-        if (anterior == EstadoOrden.ENVIADA && siguiente == EstadoOrden.CANCELADA
-                && !contexto.estadoBrokerVerificado()) {
+        if (siguiente != EstadoOrden.CANCELADA) {
+            return;
+        }
+        if (anterior == EstadoOrden.ENVIADA) {
+            validarCancelacionEnviada(contexto);
+        }
+        if (anterior == EstadoOrden.EN_EJECUCION && !contexto.remanenteConservado()) {
+            throw new TransicionInvalidaException(
+                "La cancelación EN_EJECUCION debe conservar el remanente de la orden");
+        }
+    }
+
+    private static void validarCancelacionEnviada(ContextoTransicionOrden contexto) {
+        if (!contexto.estadoBrokerVerificado()) {
             throw new TransicionInvalidaException(
                 "No se puede cancelar una orden ENVIADA sin verificar el estado del broker");
         }
-        if (anterior == EstadoOrden.ENVIADA && siguiente == EstadoOrden.CANCELADA
-                && contexto.brokerAcepto()) {
+        if (contexto.brokerAcepto()) {
             throw new TransicionInvalidaException(
                 "No se puede cancelar una orden ENVIADA después de la aceptación del broker");
-        }
-        if (anterior == EstadoOrden.EN_EJECUCION && siguiente == EstadoOrden.CANCELADA
-                && !contexto.remanenteConservado()) {
-            throw new TransicionInvalidaException(
-                "La cancelación EN_EJECUCION debe conservar el remanente de la orden");
         }
     }
 
@@ -151,6 +216,50 @@ public class Orden {
 
     public Long getVersion() {
         return version;
+    }
+
+    public UUID getComisionistaId() {
+        return comisionistaId;
+    }
+
+    public String getMercadoCodigo() {
+        return mercadoCodigo;
+    }
+
+    public LadoOrden getLado() {
+        return lado;
+    }
+
+    public TipoOrden getTipo() {
+        return tipo;
+    }
+
+    public Vigencia getVigencia() {
+        return vigencia;
+    }
+
+    public BigDecimal getCantidad() {
+        return cantidad;
+    }
+
+    public BigDecimal getPrecioLimite() {
+        return precioLimite;
+    }
+
+    public String getClaveIdempotencia() {
+        return claveIdempotencia;
+    }
+
+    public BigDecimal getMontoEstimado() {
+        return montoEstimado;
+    }
+
+    public BigDecimal getComisionEstimada() {
+        return comisionEstimada;
+    }
+
+    public UUID getReservaId() {
+        return reservaId;
     }
 
     public List<TransicionEstado> getTransiciones() {
