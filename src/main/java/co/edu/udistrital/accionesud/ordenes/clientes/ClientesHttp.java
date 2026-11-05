@@ -13,12 +13,16 @@ import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -30,11 +34,15 @@ import tools.jackson.databind.json.JsonMapper;
 @Configuration
 public class ClientesHttp {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ClientesHttp.class);
+
     static RestClient cliente(RestClient.Builder constructor, String url, Duration timeout) {
         SimpleClientHttpRequestFactory fabrica = new SimpleClientHttpRequestFactory();
         fabrica.setConnectTimeout(timeout);
         fabrica.setReadTimeout(timeout);
-        return constructor.clone().baseUrl(url).requestFactory(fabrica).build();
+        // Siempre JSON: un servicio Django/DRF podría responder su vista HTML si el Accept lo admite.
+        return constructor.clone().baseUrl(url).requestFactory(fabrica)
+            .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE).build();
     }
 
     @Bean
@@ -68,6 +76,20 @@ public class ClientesHttp {
         }
     }
 
+    /**
+     * Lee el JSON de un servicio. Si no es JSON (p. ej. una página HTML de error o de un
+     * proxy), es una falla del servicio: 503 con el nombre del servicio, nunca un 500.
+     */
+    static JsonNode leer(JsonMapper json, String servicio, String cuerpo) {
+        try {
+            return json.readTree(cuerpo == null ? "" : cuerpo);
+        } catch (JacksonException e) {
+            String inicio = cuerpo == null ? "" : cuerpo.substring(0, Math.min(cuerpo.length(), 120));
+            LOG.error("{} respondió algo que no es JSON: {}", servicio, inicio.replaceAll("\\s+", " "));
+            throw new ServicioNoDisponibleException(servicio + " respondió en un formato inesperado", e);
+        }
+    }
+
     static String texto(JsonNode nodo) {
         return nodo.isNumber() ? nodo.decimalValue().toPlainString() : nodo.asString("");
     }
@@ -86,7 +108,7 @@ public class ClientesHttp {
         @Override
         public Optional<Accion> accion(String ticker) {
             try {
-                JsonNode a = json.readTree(llamar("ms02", () -> http.get().uri("/acciones/{t}", ticker)
+                JsonNode a = leer(json, "ms02", llamar("ms02", () -> http.get().uri("/acciones/{t}", ticker)
                     .retrieve().body(String.class)));
                 return Optional.of(new Accion(a.path("ticker").asString(ticker), a.path("empresa").asString(""),
                     a.path("codigoMercado").asString(""), a.path("habilitada").asBoolean(false)));
@@ -101,7 +123,8 @@ public class ClientesHttp {
         @Override
         public EstadoMercado estado(String mercadoCodigo) {
             try {
-                JsonNode e = json.readTree(llamar("ms02", () -> http.get().uri("/mercados/{c}/estado", mercadoCodigo)
+                JsonNode e = leer(json, "ms02", llamar("ms02", () -> http.get()
+                    .uri("/mercados/{c}/estado", mercadoCodigo)
                     .retrieve().body(String.class)));
                 String apertura = e.path("proximaApertura").asString("");
                 return new EstadoMercado(e.path("abierto").asBoolean(false),
@@ -126,7 +149,7 @@ public class ClientesHttp {
         @Override
         public Optional<BigDecimal> ultimoPrecio(String ticker) {
             try {
-                JsonNode c = json.readTree(llamar("ms03", () -> http.get().uri("/cotizaciones/{t}", ticker)
+                JsonNode c = leer(json, "ms03", llamar("ms03", () -> http.get().uri("/cotizaciones/{t}", ticker)
                     .retrieve().body(String.class)));
                 String precio = texto(c.path("ultimoPrecio"));
                 return precio.isBlank() ? Optional.empty() : Optional.of(new BigDecimal(precio));
@@ -199,11 +222,12 @@ public class ClientesHttp {
 
         private JsonNode post(String ruta, Object cuerpo) {
             try {
-                return json.readTree(llamar("ms06", () -> http.post().uri(ruta).contentType(MediaType.APPLICATION_JSON)
+                return leer(json, "ms06", llamar("ms06", () -> http.post().uri(ruta)
+                    .contentType(MediaType.APPLICATION_JSON)
                     .body(cuerpo).retrieve().body(String.class)));
             } catch (RestClientResponseException e) {
                 if (e.getStatusCode().value() == HttpStatus.CONFLICT.value()) {
-                    JsonNode problema = json.readTree(e.getResponseBodyAsString());
+                    JsonNode problema = leer(json, "ms06", e.getResponseBodyAsString());
                     throw new RechazoOrdenException(problema.path("codigo").asString("FONDOS_INSUFICIENTES"),
                         problema.path("detail").asString("ms06 rechazó la operación"), e);
                 }

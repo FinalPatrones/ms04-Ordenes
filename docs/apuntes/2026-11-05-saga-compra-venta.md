@@ -24,3 +24,10 @@ Sobre la máquina de estados de Laura (`feature/ms04-maquina-estados-ordenes`, S
 
 ## Verificación
 `make calidad`: 40 pruebas (15 de la saga sobre PostgreSQL real con Flyway V1–V3), cobertura 88 %.
+
+## Corrección en producción (5-nov): 500 al previsualizar
+En la VPS `POST /ordenes/previsualizar` respondía 500: `StreamReadException: Unexpected character
+('<')`. Uno de los servicios consultados (ms02, ms03 o ms06) devolvió HTML con estado 2xx y ms04 no
+lo manejaba. Ahora los clientes piden `Accept: application/json` y, si la respuesta no es JSON,
+ms04 responde 503 con el servicio culpable y deja en el log el inicio del cuerpo (sin datos del
+usuario) para identificar el origen.
