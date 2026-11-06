@@ -21,365 +21,248 @@ import java.util.UUID;
 @Table(name = "orden")
 public class Orden {
 
-  @Id private UUID id;
+    @Id
+    private UUID id;
 
-  @Column(name = "usuario_id", nullable = false)
-  private UUID usuarioId;
+    @Column(name = "usuario_id", nullable = false)
+    private UUID usuarioId;
 
-  @Column(nullable = false, length = 10)
-  private String ticker;
+    @Column(nullable = false, length = 10)
+    private String ticker;
 
-  @Enumerated(EnumType.STRING)
-  @Column(name = "tipo_orden", nullable = false, length = 30)
-  private TipoOrden tipoOrden;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 30)
+    private EstadoOrden estado;
 
-  @Enumerated(EnumType.STRING)
-  @Column(nullable = false, length = 10)
-  private LadoOrden lado;
+    @Column(name = "creada_en", nullable = false)
+    private Instant creadaEn;
 
-  @Column(nullable = false)
-  private int cantidad;
+    @Column(name = "actualizada_en", nullable = false)
+    private Instant actualizadaEn;
 
-  @Column(name = "precio_limite", precision = 19, scale = 8)
-  private BigDecimal precioLimite;
+    @Version
+    private Long version;
 
-  @Column(name = "precio_stop", precision = 19, scale = 8)
-  private BigDecimal precioStop;
+    @Column(name = "comisionista_id")
+    private UUID comisionistaId;
 
-  @Column(name = "precio_referencia", precision = 19, scale = 8)
-  private BigDecimal precioReferencia;
+    @Column(name = "mercado_codigo", length = 10)
+    private String mercadoCodigo;
 
-  @Column(name = "cotizacion_en")
-  private Instant cotizacionEn;
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private LadoOrden lado;
 
-  @Enumerated(EnumType.STRING)
-  @Column(nullable = false, length = 10)
-  private VigenciaOrden vigencia;
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private TipoOrden tipo;
 
-  @Enumerated(EnumType.STRING)
-  @Column(nullable = false, length = 30)
-  private EstadoOrden estado;
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private Vigencia vigencia;
 
-  @Column(name = "creada_en", nullable = false)
-  private Instant creadaEn;
+    @Column(precision = 18, scale = 6)
+    private BigDecimal cantidad;
 
-  @Column(name = "actualizada_en", nullable = false)
-  private Instant actualizadaEn;
+    @Column(name = "precio_limite", precision = 18, scale = 4)
+    private BigDecimal precioLimite;
 
-  @Version private Long version;
+    @Column(name = "clave_idempotencia", length = 80)
+    private String claveIdempotencia;
 
-  @OneToMany(
-      mappedBy = "orden",
-      cascade = {CascadeType.PERSIST, CascadeType.MERGE})
-  @OrderBy("numero ASC")
-  private List<TransicionEstado> transiciones = new ArrayList<>();
+    @Column(name = "monto_estimado", precision = 18, scale = 2)
+    private BigDecimal montoEstimado;
 
-  protected Orden() {}
+    @Column(name = "comision_estimada", precision = 18, scale = 2)
+    private BigDecimal comisionEstimada;
 
-  private Orden(
-      UUID id,
-      UUID usuarioId,
-      String ticker,
-      TipoOrden tipoOrden,
-      LadoOrden lado,
-      int cantidad,
-      BigDecimal precioLimite,
-      BigDecimal precioStop,
-      VigenciaOrden vigencia,
-      BigDecimal precioReferencia,
-      Instant cotizacionEn,
-      Instant ahora) {
-    this.id = id;
-    this.usuarioId = Objects.requireNonNull(usuarioId, "usuarioId");
-    this.ticker = validarTicker(ticker);
-    this.tipoOrden = Objects.requireNonNull(tipoOrden, "tipoOrden");
-    this.lado = Objects.requireNonNull(lado, "lado");
-    this.cantidad = validarCantidad(cantidad);
-    this.precioLimite = validarPrecio(precioLimite, "precioLimite");
-    this.precioStop = validarPrecio(precioStop, "precioStop");
-    validarPrecios(tipoOrden, this.precioLimite, this.precioStop);
-    this.vigencia = Objects.requireNonNull(vigencia, "vigencia");
-    validarReferencia(precioReferencia, cotizacionEn);
-    this.precioReferencia = precioReferencia;
-    this.cotizacionEn = cotizacionEn;
-    this.estado = EstadoOrden.PENDIENTE;
-    this.creadaEn = Objects.requireNonNull(ahora, "ahora");
-    this.actualizadaEn = ahora;
-  }
+    @Column(name = "reserva_id")
+    private UUID reservaId;
 
-  public static Orden nueva(
-      UUID usuarioId,
-      String ticker,
-      ActorOrden actor,
-      String actorId,
-      String motivo,
-      Instant ahora) {
-    return nueva(
-        usuarioId,
-        ticker,
-        TipoOrden.MERCADO,
-        LadoOrden.COMPRA,
-        1,
-        null,
-        null,
-        VigenciaOrden.DIA,
-        null,
-        null,
-        actor,
-        actorId,
-        motivo,
-        ahora);
-  }
+    @OneToMany(mappedBy = "orden", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
+    @OrderBy("numero ASC")
+    private final List<TransicionEstado> transiciones = new ArrayList<>();
 
-  public static Orden nueva(
-      UUID usuarioId,
-      String ticker,
-      TipoOrden tipoOrden,
-      LadoOrden lado,
-      int cantidad,
-      BigDecimal precioLimite,
-      BigDecimal precioStop,
-      VigenciaOrden vigencia,
-      ActorOrden actor,
-      String actorId,
-      String motivo,
-      Instant ahora) {
-    return nueva(
-        usuarioId,
-        ticker,
-        tipoOrden,
-        lado,
-        cantidad,
-        precioLimite,
-        precioStop,
-        vigencia,
-        null,
-        null,
-        actor,
-        actorId,
-        motivo,
-        ahora);
-  }
-
-  public static Orden nueva(
-      UUID usuarioId,
-      String ticker,
-      TipoOrden tipoOrden,
-      LadoOrden lado,
-      int cantidad,
-      BigDecimal precioLimite,
-      BigDecimal precioStop,
-      VigenciaOrden vigencia,
-      BigDecimal precioReferencia,
-      Instant cotizacionEn,
-      ActorOrden actor,
-      String actorId,
-      String motivo,
-      Instant ahora) {
-    Orden orden =
-        new Orden(
-            UUID.randomUUID(),
-            usuarioId,
-            ticker,
-            tipoOrden,
-            lado,
-            cantidad,
-            precioLimite,
-            precioStop,
-            vigencia,
-            precioReferencia,
-            cotizacionEn,
-            ahora);
-    orden.registrar(null, EstadoOrden.PENDIENTE, actor, actorId, motivo, ahora);
-    return orden;
-  }
-
-  public TransicionEstado cambiarEstado(
-      EstadoOrden siguiente, ActorOrden actor, String actorId, String motivo, Instant ahora) {
-    return cambiarEstado(
-        siguiente,
-        actor,
-        actorId,
-        motivo,
-        ahora,
-        ContextoTransicionOrden.sinCondicionesEspeciales());
-  }
-
-  public TransicionEstado cambiarEstado(
-      EstadoOrden siguiente,
-      ActorOrden actor,
-      String actorId,
-      String motivo,
-      Instant ahora,
-      ContextoTransicionOrden contexto) {
-    EstadoOrden anterior = estado;
-    if (!TransicionesOrden.permite(anterior, siguiente)) {
-      throw new TransicionInvalidaException(anterior, siguiente);
+    protected Orden() {
     }
-    validarCondicionesEspeciales(anterior, siguiente, contexto);
-    estado = siguiente;
-    actualizadaEn = Objects.requireNonNull(ahora, "ahora");
-    return registrar(anterior, siguiente, actor, actorId, motivo, ahora);
-  }
 
-  private static void validarCondicionesEspeciales(
-      EstadoOrden anterior, EstadoOrden siguiente, ContextoTransicionOrden contexto) {
-    Objects.requireNonNull(contexto, "contexto");
-    if (anterior == EstadoOrden.ENVIADA
-        && siguiente == EstadoOrden.CANCELADA
-        && !contexto.estadoBrokerVerificado()) {
-      throw new TransicionInvalidaException(
-          "No se puede cancelar una orden ENVIADA sin verificar el estado del broker");
+    private Orden(UUID id, UUID usuarioId, String ticker, Instant ahora) {
+        this.id = id;
+        this.usuarioId = Objects.requireNonNull(usuarioId, "usuarioId");
+        this.ticker = validarTicker(ticker);
+        this.estado = EstadoOrden.PENDIENTE;
+        this.creadaEn = Objects.requireNonNull(ahora, "ahora");
+        this.actualizadaEn = ahora;
     }
-    if (anterior == EstadoOrden.ENVIADA
-        && siguiente == EstadoOrden.CANCELADA
-        && contexto.brokerAcepto()) {
-      throw new TransicionInvalidaException(
-          "No se puede cancelar una orden ENVIADA después de la aceptación del broker");
+
+    public static Orden nueva(UUID usuarioId, String ticker, ActorOrden actor, String actorId,
+            String motivo, Instant ahora) {
+        Orden orden = new Orden(UUID.randomUUID(), usuarioId, ticker, ahora);
+        orden.registrar(null, EstadoOrden.PENDIENTE, actor, actorId, motivo, ahora);
+        return orden;
     }
-    if (anterior == EstadoOrden.EN_EJECUCION
-        && siguiente == EstadoOrden.CANCELADA
-        && !contexto.remanenteConservado()) {
-      throw new TransicionInvalidaException(
-          "La cancelación EN_EJECUCION debe conservar el remanente de la orden");
+
+    /** Orden confirmada por el usuario (S4-06, S4-09): queda PENDIENTE con su previsualización. */
+    public static Orden crear(DatosOrden datos, Instant ahora) {
+        Orden orden = new Orden(UUID.randomUUID(), datos.usuarioId(), datos.ticker(), ahora);
+        orden.mercadoCodigo = Objects.requireNonNull(datos.mercadoCodigo(), "mercadoCodigo");
+        orden.lado = Objects.requireNonNull(datos.lado(), "lado");
+        orden.tipo = Objects.requireNonNull(datos.tipo(), "tipo");
+        orden.vigencia = Objects.requireNonNull(datos.vigencia(), "vigencia");
+        orden.cantidad = Objects.requireNonNull(datos.cantidad(), "cantidad");
+        orden.precioLimite = datos.precioLimite();
+        orden.montoEstimado = datos.montoEstimado();
+        orden.comisionEstimada = datos.comisionEstimada();
+        orden.claveIdempotencia = datos.claveIdempotencia();
+        orden.registrar(null, EstadoOrden.PENDIENTE, ActorOrden.USUARIO, datos.usuarioId().toString(),
+            "Orden confirmada por el usuario.", ahora);
+        return orden;
     }
-  }
 
-  private TransicionEstado registrar(
-      EstadoOrden anterior,
-      EstadoOrden siguiente,
-      ActorOrden actor,
-      String actorId,
-      String motivo,
-      Instant ahora) {
-    TransicionEstado transicion =
-        new TransicionEstado(
-            this,
-            transiciones.size() + 1,
-            anterior,
-            siguiente,
-            actor,
-            actorId,
-            validarMotivo(motivo),
-            ahora);
-    transiciones.add(transicion);
-    return transicion;
-  }
-
-  private static String validarTicker(String ticker) {
-    if (ticker == null || ticker.isBlank() || ticker.length() > 10) {
-      throw new IllegalArgumentException("ticker");
+    /** ms06 confirmó la reserva de la saga. */
+    public void asignarReserva(UUID reserva) {
+        this.reservaId = Objects.requireNonNull(reserva, "reserva");
     }
-    return ticker;
-  }
 
-  private static int validarCantidad(int cantidad) {
-    if (cantidad <= 0) {
-      throw new IllegalArgumentException("La cantidad debe ser positiva");
+    public TransicionEstado cambiarEstado(EstadoOrden siguiente, ActorOrden actor, String actorId,
+            String motivo, Instant ahora) {
+        return cambiarEstado(siguiente, actor, actorId, motivo, ahora,
+            ContextoTransicionOrden.sinCondicionesEspeciales());
     }
-    return cantidad;
-  }
 
-  private static BigDecimal validarPrecio(BigDecimal precio, String nombre) {
-    if (precio != null && precio.signum() <= 0) {
-      throw new IllegalArgumentException(nombre + " debe ser positivo");
+    public TransicionEstado cambiarEstado(EstadoOrden siguiente, ActorOrden actor, String actorId,
+            String motivo, Instant ahora, ContextoTransicionOrden contexto) {
+        EstadoOrden anterior = estado;
+        if (!TransicionesOrden.permite(anterior, siguiente)) {
+            throw new TransicionInvalidaException(anterior, siguiente);
+        }
+        validarCondicionesEspeciales(anterior, siguiente, contexto);
+        estado = siguiente;
+        actualizadaEn = Objects.requireNonNull(ahora, "ahora");
+        return registrar(anterior, siguiente, actor, actorId, motivo, ahora);
     }
-    return precio;
-  }
 
-  private static void validarPrecios(
-      TipoOrden tipoOrden, BigDecimal precioLimite, BigDecimal precioStop) {
-    boolean tieneLimite = precioLimite != null;
-    boolean tieneStop = precioStop != null;
-    boolean valido =
-        switch (tipoOrden) {
-          case MERCADO -> !tieneLimite && !tieneStop;
-          case LIMITE -> tieneLimite && !tieneStop;
-          case STOP_LOSS, TAKE_PROFIT -> !tieneLimite && tieneStop;
-        };
-    if (!valido) {
-      throw new IllegalArgumentException("Los precios no corresponden al tipo de orden");
+    private static void validarCondicionesEspeciales(EstadoOrden anterior, EstadoOrden siguiente,
+            ContextoTransicionOrden contexto) {
+        Objects.requireNonNull(contexto, "contexto");
+        if (siguiente != EstadoOrden.CANCELADA) {
+            return;
+        }
+        if (anterior == EstadoOrden.ENVIADA) {
+            validarCancelacionEnviada(contexto);
+        }
+        if (anterior == EstadoOrden.EN_EJECUCION && !contexto.remanenteConservado()) {
+            throw new TransicionInvalidaException(
+                "La cancelación EN_EJECUCION debe conservar el remanente de la orden");
+        }
     }
-  }
 
-  private static void validarReferencia(BigDecimal precioReferencia, Instant cotizacionEn) {
-    if ((precioReferencia == null) != (cotizacionEn == null)) {
-      throw new IllegalArgumentException(
-          "precioReferencia y cotizacionEn deben estar ambos presentes o ausentes");
+    private static void validarCancelacionEnviada(ContextoTransicionOrden contexto) {
+        if (!contexto.estadoBrokerVerificado()) {
+            throw new TransicionInvalidaException(
+                "No se puede cancelar una orden ENVIADA sin verificar el estado del broker");
+        }
+        if (contexto.brokerAcepto()) {
+            throw new TransicionInvalidaException(
+                "No se puede cancelar una orden ENVIADA después de la aceptación del broker");
+        }
     }
-    if (precioReferencia != null) {
-      validarPrecio(precioReferencia, "precioReferencia");
+
+    private TransicionEstado registrar(EstadoOrden anterior, EstadoOrden siguiente, ActorOrden actor,
+            String actorId, String motivo, Instant ahora) {
+        TransicionEstado transicion = new TransicionEstado(this, transiciones.size() + 1, anterior, siguiente,
+            actor, actorId, validarMotivo(motivo), ahora);
+        transiciones.add(transicion);
+        return transicion;
     }
-  }
 
-  private static String validarMotivo(String motivo) {
-    if (motivo == null || motivo.isBlank() || motivo.length() > 500) {
-      throw new IllegalArgumentException("motivo");
+    private static String validarTicker(String ticker) {
+        if (ticker == null || ticker.isBlank() || ticker.length() > 10) {
+            throw new IllegalArgumentException("ticker");
+        }
+        return ticker;
     }
-    return motivo;
-  }
 
-  public UUID getId() {
-    return id;
-  }
+    private static String validarMotivo(String motivo) {
+        if (motivo == null || motivo.isBlank() || motivo.length() > 500) {
+            throw new IllegalArgumentException("motivo");
+        }
+        return motivo;
+    }
 
-  public UUID getUsuarioId() {
-    return usuarioId;
-  }
+    public UUID getId() {
+        return id;
+    }
 
-  public String getTicker() {
-    return ticker;
-  }
+    public UUID getUsuarioId() {
+        return usuarioId;
+    }
 
-  public TipoOrden getTipoOrden() {
-    return tipoOrden;
-  }
+    public String getTicker() {
+        return ticker;
+    }
 
-  public LadoOrden getLado() {
-    return lado;
-  }
+    public EstadoOrden getEstado() {
+        return estado;
+    }
 
-  public int getCantidad() {
-    return cantidad;
-  }
+    public Instant getCreadaEn() {
+        return creadaEn;
+    }
 
-  public BigDecimal getPrecioLimite() {
-    return precioLimite;
-  }
+    public Instant getActualizadaEn() {
+        return actualizadaEn;
+    }
 
-  public BigDecimal getPrecioStop() {
-    return precioStop;
-  }
+    public Long getVersion() {
+        return version;
+    }
 
-  public BigDecimal getPrecioReferencia() {
-    return precioReferencia;
-  }
+    public UUID getComisionistaId() {
+        return comisionistaId;
+    }
 
-  public Instant getCotizacionEn() {
-    return cotizacionEn;
-  }
+    public String getMercadoCodigo() {
+        return mercadoCodigo;
+    }
 
-  public VigenciaOrden getVigencia() {
-    return vigencia;
-  }
+    public LadoOrden getLado() {
+        return lado;
+    }
 
-  public EstadoOrden getEstado() {
-    return estado;
-  }
+    public TipoOrden getTipo() {
+        return tipo;
+    }
 
-  public Instant getCreadaEn() {
-    return creadaEn;
-  }
+    public Vigencia getVigencia() {
+        return vigencia;
+    }
 
-  public Instant getActualizadaEn() {
-    return actualizadaEn;
-  }
+    public BigDecimal getCantidad() {
+        return cantidad;
+    }
 
-  public Long getVersion() {
-    return version;
-  }
+    public BigDecimal getPrecioLimite() {
+        return precioLimite;
+    }
 
-  public List<TransicionEstado> getTransiciones() {
-    return List.copyOf(transiciones);
-  }
+    public String getClaveIdempotencia() {
+        return claveIdempotencia;
+    }
+
+    public BigDecimal getMontoEstimado() {
+        return montoEstimado;
+    }
+
+    public BigDecimal getComisionEstimada() {
+        return comisionEstimada;
+    }
+
+    public UUID getReservaId() {
+        return reservaId;
+    }
+
+    public List<TransicionEstado> getTransiciones() {
+        return List.copyOf(transiciones);
+    }
 }

@@ -1,44 +1,30 @@
 package co.edu.udistrital.accionesud.ordenes.web;
 
 import co.edu.udistrital.accionesud.ordenes.dominio.EstadoOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.Orden;
+import co.edu.udistrital.accionesud.ordenes.dominio.TipoOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.TransicionEstado;
+import co.edu.udistrital.accionesud.ordenes.repositorio.SagaRepositorio.Ejecutado;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
-public record OrdenDto(
-    UUID id,
-    UUID usuarioId,
-    String ticker,
-    String tipoOrden,
-    String lado,
-    int cantidad,
-    BigDecimal precioLimite,
-    BigDecimal precioStop,
-    BigDecimal precioReferencia,
-    Instant cotizacionEn,
-    String vigencia,
-    EstadoOrden estado,
-    Instant creadaEn,
-    Instant actualizadaEn,
-    Long version) {
+/** Orden con lo ejecutado hasta ahora y el motivo de su último cambio de estado. */
+public record OrdenDto(UUID id, String ticker, String mercadoCodigo, LadoOrden lado, TipoOrden tipo,
+        String vigencia, BigDecimal cantidad, BigDecimal precioLimite, EstadoOrden estado, String motivo,
+        BigDecimal montoEstimado, BigDecimal comisionEstimada, BigDecimal cantidadEjecutada,
+        BigDecimal precioPromedio, boolean encolada, Instant liberarEn, Instant creadaEn, Instant actualizadaEn) {
 
-  public static OrdenDto desde(Orden orden) {
-    return new OrdenDto(
-        orden.getId(),
-        orden.getUsuarioId(),
-        orden.getTicker(),
-        orden.getTipoOrden().name(),
-        orden.getLado().name(),
-        orden.getCantidad(),
-        orden.getPrecioLimite(),
-        orden.getPrecioStop(),
-        orden.getPrecioReferencia(),
-        orden.getCotizacionEn(),
-        orden.getVigencia().name(),
-        orden.getEstado(),
-        orden.getCreadaEn(),
-        orden.getActualizadaEn(),
-        orden.getVersion());
-  }
+    public static OrdenDto de(Orden o, Ejecutado ejecutado, Instant liberarEn) {
+        List<TransicionEstado> transiciones = o.getTransiciones();
+        String motivo = transiciones.isEmpty() ? null : transiciones.get(transiciones.size() - 1).getMotivo();
+        return new OrdenDto(o.getId(), o.getTicker(), o.getMercadoCodigo(), o.getLado(), o.getTipo(),
+            o.getVigencia() == null ? null : o.getVigencia().name(),
+            o.getCantidad() == null ? null : o.getCantidad().stripTrailingZeros(), o.getPrecioLimite(),
+            o.getEstado(), motivo, o.getMontoEstimado(), o.getComisionEstimada(),
+            ejecutado.cantidad().stripTrailingZeros(), ejecutado.precioPromedio(), liberarEn != null, liberarEn,
+            o.getCreadaEn(), o.getActualizadaEn());
+    }
 }

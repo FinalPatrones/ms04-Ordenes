@@ -23,69 +23,64 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ConditionalOnProperty(name = "ms04.outbox.habilitado", havingValue = "true", matchIfMissing = true)
 public class PublicadorOutbox {
 
-  public static final String EXCHANGE = "acciones.eventos";
+    public static final String EXCHANGE = "acciones.eventos";
 
-  private static final Logger LOG = LoggerFactory.getLogger(PublicadorOutbox.class);
+    private static final Logger LOG = LoggerFactory.getLogger(PublicadorOutbox.class);
 
-  private final OutboxRepositorio outbox;
-  private final RabbitTemplate rabbit;
-  private final TransactionTemplate transaccion;
-  private final PropiedadesOutbox propiedades;
-  private final Clock reloj;
+    private final OutboxRepositorio outbox;
+    private final RabbitTemplate rabbit;
+    private final TransactionTemplate transaccion;
+    private final PropiedadesOutbox propiedades;
+    private final Clock reloj;
 
-  public PublicadorOutbox(
-      OutboxRepositorio outbox,
-      RabbitTemplate rabbit,
-      PlatformTransactionManager transacciones,
-      PropiedadesOutbox propiedades,
-      Clock reloj) {
-    this.outbox = outbox;
-    this.rabbit = rabbit;
-    this.transaccion = new TransactionTemplate(transacciones);
-    this.propiedades = propiedades;
-    this.reloj = reloj;
-  }
-
-  @Scheduled(fixedDelayString = "${ms04.outbox.intervalo:1s}")
-  public void publicarPendientes() {
-    try {
-      Integer publicados = transaccion.execute(estado -> publicarLote());
-      if (publicados != null && publicados > 0) {
-        LOG.info("Outbox: {} eventos publicados en inf02", publicados);
-      }
-    } catch (AmqpException e) {
-      LOG.warn(
-          "Outbox: inf02 no confirmó el lote; se reintenta en la siguiente vuelta: {}",
-          e.getMessage());
+    public PublicadorOutbox(OutboxRepositorio outbox, RabbitTemplate rabbit,
+            PlatformTransactionManager transacciones, PropiedadesOutbox propiedades, Clock reloj) {
+        this.outbox = outbox;
+        this.rabbit = rabbit;
+        this.transaccion = new TransactionTemplate(transacciones);
+        this.propiedades = propiedades;
+        this.reloj = reloj;
     }
-  }
 
-  private int publicarLote() {
-    List<EventoOutbox> pendientes = outbox.tomarPendientes(propiedades.lote());
-    if (pendientes.isEmpty()) {
-      return 0;
+    @Scheduled(fixedDelayString = "${ms04.outbox.intervalo:1s}")
+    public void publicarPendientes() {
+        try {
+            Integer publicados = transaccion.execute(estado -> publicarLote());
+            if (publicados != null && publicados > 0) {
+                LOG.info("Outbox: {} eventos publicados en inf02", publicados);
+            }
+        } catch (AmqpException e) {
+            LOG.warn("Outbox: inf02 no confirmó el lote; se reintenta en la siguiente vuelta: {}", e.getMessage());
+        }
     }
-    rabbit.invoke(
-        operaciones -> {
-          for (EventoOutbox evento : pendientes) {
-            operaciones.send(EXCHANGE, evento.getTipoEvento(), mensaje(evento));
-          }
-          operaciones.waitForConfirmsOrDie(propiedades.esperaConfirmacion().toMillis());
-          return null;
+
+    private int publicarLote() {
+        List<EventoOutbox> pendientes = outbox.tomarPendientes(propiedades.lote());
+        if (pendientes.isEmpty()) {
+            return 0;
+        }
+        rabbit.invoke(operaciones -> {
+            for (EventoOutbox evento : pendientes) {
+                operaciones.send(EXCHANGE, evento.getTipoEvento(), mensaje(evento));
+            }
+            operaciones.waitForConfirmsOrDie(propiedades.esperaConfirmacion().toMillis());
+            return null;
         });
-    outbox.marcarPublicados(pendientes.stream().map(EventoOutbox::getId).toList(), reloj.instant());
-    return pendientes.size();
-  }
+        outbox.marcarPublicados(pendientes.stream().map(EventoOutbox::getId).toList(), reloj.instant());
+        return pendientes.size();
+    }
 
-  static Message mensaje(EventoOutbox evento) {
-    MessageProperties propiedades = new MessageProperties();
-    propiedades.setMessageId(evento.getId().toString());
-    propiedades.setType(evento.getTipoEvento());
-    propiedades.setContentType(MessageProperties.CONTENT_TYPE_JSON);
-    propiedades.setContentEncoding(StandardCharsets.UTF_8.name());
-    propiedades.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
-    propiedades.setTimestamp(Date.from(evento.getCreadoEn()));
-    propiedades.setAppId(FabricaEventos.PRODUCTOR);
-    return new Message(evento.getPayload().getBytes(StandardCharsets.UTF_8), propiedades);
-  }
+    static Message mensaje(EventoOutbox evento) {
+        MessageProperties propiedades = new MessageProperties();
+        propiedades.setMessageId(evento.getId().toString());
+        propiedades.setType(evento.getTipoEvento());
+        propiedades.setContentType(MessageProperties.CONTENT_TYPE_JSON);
+        propiedades.setContentEncoding(StandardCharsets.UTF_8.name());
+        propiedades.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+        propiedades.setTimestamp(Date.from(evento.getCreadoEn()));
+        propiedades.setAppId(FabricaEventos.PRODUCTOR);
+        // Saga: correlation_id = ordenId (contratos de eventos §1.1).
+        propiedades.setCorrelationId(evento.getAgregadoId().toString());
+        return new Message(evento.getPayload().getBytes(StandardCharsets.UTF_8), propiedades);
+    }
 }
