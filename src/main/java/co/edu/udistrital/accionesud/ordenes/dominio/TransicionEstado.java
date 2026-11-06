@@ -17,86 +17,92 @@ import java.util.UUID;
 @Table(name = "transicion_estado")
 public class TransicionEstado {
 
-    @Id
-    @Column(updatable = false)
-    private UUID id;
+  @Id
+  @Column(updatable = false)
+  private UUID id;
 
-    @Column(name = "numero", nullable = false, updatable = false)
-    private int numero;
+  @Column(name = "numero", nullable = false, updatable = false)
+  private int numero;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "orden_id", nullable = false, updatable = false)
-    private Orden orden;
+  @ManyToOne(fetch = FetchType.LAZY, optional = false)
+  @JoinColumn(name = "orden_id", nullable = false, updatable = false)
+  private Orden orden;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "estado_anterior", length = 30, updatable = false)
-    private EstadoOrden estadoAnterior;
+  @Enumerated(EnumType.STRING)
+  @Column(name = "estado_anterior", length = 30, updatable = false)
+  private EstadoOrden estadoAnterior;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "estado_nuevo", nullable = false, length = 30, updatable = false)
-    private EstadoOrden estadoNuevo;
+  @Enumerated(EnumType.STRING)
+  @Column(name = "estado_nuevo", nullable = false, length = 30, updatable = false)
+  private EstadoOrden estadoNuevo;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 30, updatable = false)
-    private ActorOrden actor;
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false, length = 30, updatable = false)
+  private ActorOrden actor;
 
-    @Column(name = "actor_id", length = 80, updatable = false)
-    private String actorId;
+  @Column(name = "actor_id", length = 80, updatable = false)
+  private String actorId;
 
-    @Column(nullable = false, length = 500, updatable = false)
-    private String motivo;
+  @Column(nullable = false, length = 500, updatable = false)
+  private String motivo;
 
-    @Column(name = "ocurrida_en", nullable = false, updatable = false)
-    private Instant ocurridaEn;
+  @Column(name = "ocurrida_en", nullable = false, updatable = false)
+  private Instant ocurridaEn;
 
-    protected TransicionEstado() {
+  protected TransicionEstado() {}
+
+  public TransicionEstado(
+      Orden orden,
+      int numero,
+      EstadoOrden estadoAnterior,
+      EstadoOrden estadoNuevo,
+      ActorOrden actor,
+      String actorId,
+      String motivo,
+      Instant ocurridaEn) {
+    this.id = UUID.randomUUID();
+    this.orden = Objects.requireNonNull(orden, "orden");
+    if (numero < 1) {
+      throw new IllegalArgumentException("numero");
     }
+    this.numero = numero;
+    this.estadoAnterior = estadoAnterior;
+    this.estadoNuevo = Objects.requireNonNull(estadoNuevo, "estadoNuevo");
+    this.actor = Objects.requireNonNull(actor, "actor");
+    this.actorId = actorId;
+    this.motivo = Objects.requireNonNull(motivo, "motivo");
+    this.ocurridaEn = Objects.requireNonNull(ocurridaEn, "ocurridaEn");
+  }
 
-    public TransicionEstado(Orden orden, int numero, EstadoOrden estadoAnterior, EstadoOrden estadoNuevo,
-            ActorOrden actor, String actorId, String motivo, Instant ocurridaEn) {
-        this.id = UUID.randomUUID();
-        this.orden = Objects.requireNonNull(orden, "orden");
-        if (numero < 1) {
-            throw new IllegalArgumentException("numero");
-        }
-        this.numero = numero;
-        this.estadoAnterior = estadoAnterior;
-        this.estadoNuevo = Objects.requireNonNull(estadoNuevo, "estadoNuevo");
-        this.actor = Objects.requireNonNull(actor, "actor");
-        this.actorId = actorId;
-        this.motivo = Objects.requireNonNull(motivo, "motivo");
-        this.ocurridaEn = Objects.requireNonNull(ocurridaEn, "ocurridaEn");
-    }
+  public UUID getId() {
+    return id;
+  }
 
-    public UUID getId() {
-        return id;
-    }
+  public int getNumero() {
+    return numero;
+  }
 
-    public int getNumero() {
-        return numero;
-    }
+  public EstadoOrden getEstadoAnterior() {
+    return estadoAnterior;
+  }
 
-    public EstadoOrden getEstadoAnterior() {
-        return estadoAnterior;
-    }
+  public EstadoOrden getEstadoNuevo() {
+    return estadoNuevo;
+  }
 
-    public EstadoOrden getEstadoNuevo() {
-        return estadoNuevo;
-    }
+  public ActorOrden getActor() {
+    return actor;
+  }
 
-    public ActorOrden getActor() {
-        return actor;
-    }
+  public String getActorId() {
+    return actorId;
+  }
 
-    public String getActorId() {
-        return actorId;
-    }
+  public String getMotivo() {
+    return motivo;
+  }
 
-    public String getMotivo() {
-        return motivo;
-    }
-
-    public Instant getOcurridaEn() {
-        return ocurridaEn;
-    }
+  public Instant getOcurridaEn() {
+    return ocurridaEn;
+  }
 }

@@ -87,6 +87,8 @@ Una orden mal validada o en un estado imposible significa dinero perdido o una o
 ## Pendientes
 
 - **Contrato de `OrdenEstadoCambiado`:** el payload implementado en S4-04 usa el sobre común y los campos `ordenId`, `usuarioId`, `estadoAnterior`, `estadoNuevo`, `actor`, `actorId` y `motivo`; falta un contrato detallado y la confirmación formal de los consumidores.
+- **Creación de órdenes:** `POST /ordenes` persiste los datos propios de la orden, registra su transición inicial `PENDIENTE` y genera `OrdenCreada` en el outbox. La identidad temporal se recibe mediante `X-Usuario-Id` hasta integrar JWT.
+- **Precio de referencia:** al crear una orden, ms04 consulta `GET /cotizaciones/{ticker}` en ms03 por REST. El valor `ultimoPrecio` y `precioEn` se guardan en la orden; no se usan RabbitMQ ni Redis para esta consulta. Las cotizaciones no disponibles o desactualizadas impiden crear la orden.
 - **PV-03:** tipos de orden que Alpaca soporta de forma nativa (limit, stop, take profit, trailing stop).
 - Tensión con los requerimientos: CU-12 (disparo interno de órdenes condicionales) frente a DT-04 (órdenes nativas en el broker).
 

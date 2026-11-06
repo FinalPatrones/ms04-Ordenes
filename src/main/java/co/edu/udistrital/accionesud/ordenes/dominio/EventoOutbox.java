@@ -13,66 +13,69 @@ import org.hibernate.type.SqlTypes;
 @Table(name = "outbox")
 public class EventoOutbox {
 
-    @Id
-    private UUID id;
+  @Id private UUID id;
 
-    @Column(name = "agregado_tipo", nullable = false, length = 60)
-    private String agregadoTipo;
+  @Column(name = "agregado_tipo", nullable = false, length = 60)
+  private String agregadoTipo;
 
-    @Column(name = "agregado_id", nullable = false)
-    private UUID agregadoId;
+  @Column(name = "agregado_id", nullable = false)
+  private UUID agregadoId;
 
-    @Column(name = "tipo_evento", nullable = false, length = 80)
-    private String tipoEvento;
+  @Column(name = "tipo_evento", nullable = false, length = 80)
+  private String tipoEvento;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(nullable = false)
-    private String payload;
+  @JdbcTypeCode(SqlTypes.JSON)
+  @Column(nullable = false)
+  private String payload;
 
-    @Column(name = "creado_en", nullable = false)
-    private Instant creadoEn;
+  @Column(name = "creado_en", nullable = false)
+  private Instant creadoEn;
 
-    @Column(name = "publicado_en")
-    private Instant publicadoEn;
+  @Column(name = "publicado_en")
+  private Instant publicadoEn;
 
-    protected EventoOutbox() {
-    }
+  protected EventoOutbox() {}
 
-    public EventoOutbox(
-            UUID id, String agregadoTipo, UUID agregadoId, String tipoEvento, String payload, Instant creadoEn) {
-        this.id = id;
-        this.agregadoTipo = agregadoTipo;
-        this.agregadoId = agregadoId;
-        this.tipoEvento = tipoEvento;
-        this.payload = payload;
-        this.creadoEn = creadoEn;
-    }
+  public EventoOutbox(
+      UUID id,
+      String agregadoTipo,
+      UUID agregadoId,
+      String tipoEvento,
+      String payload,
+      Instant creadoEn) {
+    this.id = id;
+    this.agregadoTipo = agregadoTipo;
+    this.agregadoId = agregadoId;
+    this.tipoEvento = tipoEvento;
+    this.payload = payload;
+    this.creadoEn = creadoEn;
+  }
 
-    public UUID getId() {
-        return id;
-    }
+  public UUID getId() {
+    return id;
+  }
 
-    public String getAgregadoTipo() {
-        return agregadoTipo;
-    }
+  public String getAgregadoTipo() {
+    return agregadoTipo;
+  }
 
-    public UUID getAgregadoId() {
-        return agregadoId;
-    }
+  public UUID getAgregadoId() {
+    return agregadoId;
+  }
 
-    public String getTipoEvento() {
-        return tipoEvento;
-    }
+  public String getTipoEvento() {
+    return tipoEvento;
+  }
 
-    public String getPayload() {
-        return payload;
-    }
+  public String getPayload() {
+    return payload;
+  }
 
-    public Instant getCreadoEn() {
-        return creadoEn;
-    }
+  public Instant getCreadoEn() {
+    return creadoEn;
+  }
 
-    public Instant getPublicadoEn() {
-        return publicadoEn;
-    }
+  public Instant getPublicadoEn() {
+    return publicadoEn;
+  }
 }

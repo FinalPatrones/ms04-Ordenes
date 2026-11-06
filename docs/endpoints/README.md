@@ -34,6 +34,8 @@ Gateway bajo `/api` y exigen JWT emitido por ms01.
 **Convenciones comunes**
 
 - Autenticación obligatoria: `Authorization: Bearer <JWT>`.
+- En esta primera iteración, la identidad se recibe en `X-Usuario-Id: <UUID>`;
+  la integración con JWT queda pendiente de la infraestructura transversal.
 - Cuerpo de petición y respuesta: `application/json`.
 - Errores: `application/problem+json` (RFC 7807) con `type`, `title`, `status`,
   `detail`, `instance`, `code`, `traceId` y `errors[]`.
@@ -77,6 +79,9 @@ Gateway bajo `/api` y exigen JWT emitido por ms01.
 - Cabeceras: `Authorization`, `Idempotency-Key`.
 - Cuerpo: `ticker`, `tipoOrden`, `lado`, `cantidad`, `precioLimite`, `precioStop`,
   `vigencia` (`DIA` | `GTC`) y `confirmarEncolado`.
+- La creación persiste la orden en `PENDIENTE`, agrega la transición inicial al
+  historial y registra `OrdenCreada` en el outbox transaccional. No consulta ms05
+  ni ms06 en esta iteración.
 - Respuesta `201`: orden creada; cabecera `Location` con la URI del recurso.
 - Errores: `400`, `401`, `403`, `409`, `422`, `503`.
 

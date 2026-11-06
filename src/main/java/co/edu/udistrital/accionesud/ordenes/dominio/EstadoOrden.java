@@ -4,22 +4,22 @@ import java.util.EnumSet;
 import java.util.Set;
 
 public enum EstadoOrden {
-    PENDIENTE,
-    FIRMADA_COMISIONISTA,
-    ENVIADA,
-    EN_EJECUCION,
-    EJECUTADA,
-    CANCELADA,
-    RECHAZADA,
-    EXPIRADA,
-    EN_REVISION,
-    FALLIDA,
-    DETENIDA;
+  PENDIENTE,
+  FIRMADA_COMISIONISTA,
+  ENVIADA,
+  EN_EJECUCION,
+  EJECUTADA,
+  CANCELADA,
+  RECHAZADA,
+  EXPIRADA,
+  EN_REVISION,
+  FALLIDA,
+  DETENIDA;
 
-    private static final Set<EstadoOrden> FINALES =
-        EnumSet.of(EJECUTADA, CANCELADA, RECHAZADA, EXPIRADA, FALLIDA);
+  private static final Set<EstadoOrden> FINALES =
+      EnumSet.of(EJECUTADA, CANCELADA, RECHAZADA, EXPIRADA, FALLIDA);
 
-    public boolean esFinal() {
-        return FINALES.contains(this);
-    }
+  public boolean esFinal() {
+    return FINALES.contains(this);
+  }
 }

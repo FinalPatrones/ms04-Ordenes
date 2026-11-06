@@ -7,8 +7,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class RelojConfig {
 
-    @Bean
-    public Clock reloj() {
-        return Clock.systemUTC();
-    }
+  @Bean
+  public Clock reloj() {
+    return Clock.systemUTC();
+  }
 }
