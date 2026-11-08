@@ -5,6 +5,7 @@ import co.edu.udistrital.accionesud.ordenes.dominio.EstadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
 import co.edu.udistrital.accionesud.ordenes.dominio.TipoOrden;
+import co.edu.udistrital.accionesud.ordenes.servicio.Capacidad;
 import co.edu.udistrital.accionesud.ordenes.servicio.ConsultaOrdenes;
 import co.edu.udistrital.accionesud.ordenes.servicio.OrdenServicio;
 import co.edu.udistrital.accionesud.ordenes.servicio.Previsualizacion;
@@ -18,6 +19,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -101,6 +104,20 @@ public class OrdenControlador {
             @RequestParam(name = "page", defaultValue = "0") @Min(0) int pagina,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int tamano) {
         return consulta.historial(usuario.id(), estado, ticker, tipoOrden, lado, desde, hasta, pagina, tamano);
+    }
+
+    @Operation(summary = "Cuánto puede comprar y vender de una acción",
+        description = "Acciones enteras que alcanzan con el saldo disponible (ya descuenta lo apartado en otras "
+            + "órdenes, también las de la cola), pagando la comisión vigente y, a mercado, el margen por cambio "
+            + "de precio. maximoVenta son las acciones libres. LIMIT usa el precio límite.")
+    @ApiResponse(responseCode = "200", description = "Capacidad de compra y venta")
+    @ApiResponse(responseCode = "422", description = "Acción no disponible, tipo no soportado o LIMIT sin precio")
+    @ApiResponse(responseCode = "503", description = "ms02, ms03 o ms06 no respondieron")
+    @GetMapping("/capacidad")
+    public Capacidad capacidad(@Parameter(hidden = true) UsuarioAutenticado usuario,
+            @RequestParam @NotBlank String ticker, @RequestParam(defaultValue = "MARKET") TipoOrden tipo,
+            @RequestParam(required = false) BigDecimal precioLimite) {
+        return previsualizacion.capacidad(usuario.id(), ticker, tipo, precioLimite);
     }
 
     @Operation(summary = "Órdenes abiertas: en cola, enviadas o en ejecución")

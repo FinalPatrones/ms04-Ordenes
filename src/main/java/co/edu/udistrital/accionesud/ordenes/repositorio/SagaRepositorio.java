@@ -49,18 +49,31 @@ public class SagaRepositorio {
             .param("error", error).param(AHORA, fecha(ahora)).param(ORDEN, ordenId).query(Integer.class).single();
     }
 
-    /** Órdenes PENDIENTE no encoladas cuya reserva falló por una falla técnica y deben reintentarse. */
+    /** Cuántas órdenes vencidas se expiran por consulta (se repite hasta agotarlas). */
+    public static final int LOTE_VENCIDAS = 100;
+
+    /**
+     * Órdenes PENDIENTE sin reserva cuya reserva falló por una falla técnica y deben
+     * reintentarse, estén o no en cola (en cola también se aparta el saldo).
+     */
     public List<UUID> reservasPorReintentar(Instant antesDe) {
         return jdbc.sql("""
             SELECT s.orden_id FROM saga_orden s JOIN orden o ON o.id = s.orden_id
-            LEFT JOIN orden_encolada e ON e.orden_id = s.orden_id AND e.liberada_en IS NULL
-            WHERE s.paso = 'RESERVAR' AND o.estado = 'PENDIENTE' AND e.orden_id IS NULL
+            WHERE s.paso = 'RESERVAR' AND o.estado = 'PENDIENTE' AND o.reserva_id IS NULL
               AND s.actualizada_en < :antes
             ORDER BY s.actualizada_en LIMIT 20""")
             .param("antes", fecha(antesDe)).query(UUID.class).list();
     }
 
     // ---------------------------------------------------------------- orden_encolada
+
+    /** Órdenes PENDIENTE cuyo vencimiento ya pasó (solo las que entraron en cola lo tienen). */
+    public List<UUID> vencidas(Instant ahora) {
+        return jdbc.sql("""
+            SELECT id FROM orden WHERE estado = 'PENDIENTE' AND expira_en IS NOT NULL AND expira_en <= :ahora
+            ORDER BY expira_en LIMIT :lote""")
+            .param(AHORA, fecha(ahora)).param("lote", LOTE_VENCIDAS).query(UUID.class).list();
+    }
 
     public void encolar(UUID ordenId, String mercadoCodigo, Instant ahora, Instant liberarEn) {
         jdbc.sql("""

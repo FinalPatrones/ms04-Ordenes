@@ -15,7 +15,8 @@ import java.util.UUID;
 public record OrdenDto(UUID id, String ticker, String mercadoCodigo, LadoOrden lado, TipoOrden tipo,
         String vigencia, BigDecimal cantidad, BigDecimal precioLimite, EstadoOrden estado, String motivo,
         BigDecimal montoEstimado, BigDecimal comisionEstimada, BigDecimal cantidadEjecutada,
-        BigDecimal precioPromedio, boolean encolada, Instant liberarEn, Instant creadaEn, Instant actualizadaEn) {
+        BigDecimal precioPromedio, boolean encolada, Instant liberarEn, Instant expiraEn, Instant creadaEn,
+        Instant actualizadaEn) {
 
     public static OrdenDto de(Orden o, Ejecutado ejecutado, Instant liberarEn) {
         List<TransicionEstado> transiciones = o.getTransiciones();
@@ -29,6 +30,6 @@ public record OrdenDto(UUID id, String ticker, String mercadoCodigo, LadoOrden l
             o.getCantidad() == null ? null : o.getCantidad().stripTrailingZeros(), o.getPrecioLimite(),
             o.getEstado(), motivo, o.getMontoEstimado(), o.getComisionEstimada(),
             ejecutado.cantidad().stripTrailingZeros(), ejecutado.precioPromedio(), liberarEn != null, liberarEn,
-            o.getCreadaEn(), o.getActualizadaEn());
+            o.getExpiraEn(), o.getCreadaEn(), o.getActualizadaEn());
     }
 }

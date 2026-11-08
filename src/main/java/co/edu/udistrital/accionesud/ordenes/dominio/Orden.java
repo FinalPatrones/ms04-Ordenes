@@ -79,6 +79,10 @@ public class Orden {
     @Column(name = "reserva_id")
     private UUID reservaId;
 
+    /** Solo en las órdenes en cola: si a esta hora sigue PENDIENTE, pasa a EXPIRADA. */
+    @Column(name = "expira_en")
+    private Instant expiraEn;
+
     @OneToMany(mappedBy = "orden", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     @OrderBy("numero ASC")
     private final List<TransicionEstado> transiciones = new ArrayList<>();
@@ -117,6 +121,11 @@ public class Orden {
         orden.registrar(null, EstadoOrden.PENDIENTE, ActorOrden.USUARIO, datos.usuarioId().toString(),
             "Orden confirmada por el usuario.", ahora);
         return orden;
+    }
+
+    /** Orden en cola: vence si no sale de la cola antes de {@code instante}. */
+    public void fijarVencimiento(Instant instante) {
+        this.expiraEn = Objects.requireNonNull(instante, "instante");
     }
 
     /** ms06 confirmó la reserva de la saga. */
@@ -260,6 +269,10 @@ public class Orden {
 
     public UUID getReservaId() {
         return reservaId;
+    }
+
+    public Instant getExpiraEn() {
+        return expiraEn;
     }
 
     public List<TransicionEstado> getTransiciones() {

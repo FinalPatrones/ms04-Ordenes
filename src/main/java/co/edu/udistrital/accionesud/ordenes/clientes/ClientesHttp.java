@@ -5,9 +5,13 @@ import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
@@ -129,6 +133,26 @@ public class ClientesHttp {
                 String apertura = e.path("proximaApertura").asString("");
                 return new EstadoMercado(e.path("abierto").asBoolean(false),
                     apertura.isBlank() ? null : Instant.parse(apertura));
+            } catch (RestClientResponseException ex) {
+                throw new ServicioNoDisponibleException("ms02 respondió " + ex.getStatusCode().value(), ex);
+            }
+        }
+
+        @Override
+        public Calendario calendario(String mercadoCodigo) {
+            try {
+                JsonNode c = leer(json, "ms02", llamar("ms02", () -> http.get()
+                    .uri("/mercados/{c}/calendario", mercadoCodigo)
+                    .retrieve().body(String.class)));
+                Set<LocalDate> feriados = new HashSet<>();
+                for (JsonNode f : c.path("feriados")) {
+                    String fecha = f.path("fecha").asString("");
+                    if (!fecha.isBlank()) {
+                        feriados.add(LocalDate.parse(fecha));
+                    }
+                }
+                return new Calendario(ZoneId.of(c.path("zonaHoraria").asString("America/New_York")),
+                    Set.copyOf(feriados));
             } catch (RestClientResponseException ex) {
                 throw new ServicioNoDisponibleException("ms02 respondió " + ex.getStatusCode().value(), ex);
             }

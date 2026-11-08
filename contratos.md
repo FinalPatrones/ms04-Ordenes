@@ -12,9 +12,10 @@
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
 | POST | `/ordenes/previsualizar` | JWT | Calcula total, comisión y validaciones sin crear la orden. |
-| POST | `/ordenes` | JWT | Crea la orden; si el mercado está cerrado exige la confirmación de encolado. |
+| POST | `/ordenes` | JWT | Crea la orden y aparta en ms06 el saldo (compra) o las acciones (venta), también si queda en cola. Si el mercado está cerrado exige la confirmación de encolado; la orden en cola vence a medianoche tras 2 días hábiles (`expiraEn`). |
+| GET | `/ordenes/capacidad?ticker=&tipo=MARKET\|LIMIT&precioLimite=` | JWT | Cuánto puede comprar (acciones enteras con el saldo disponible, comisión vigente y margen del 2 % a mercado) y vender (acciones libres). Implementado el 8-nov. |
 | GET | `/ordenes` | JWT | Historial con filtros (estado, ticker, fechas). |
-| GET | `/ordenes/pendientes` | JWT | Órdenes pendientes y encoladas. |
+| GET | `/ordenes/pendientes` | JWT | Órdenes pendientes y encoladas (con `liberarEn` y `expiraEn`). |
 | GET | `/ordenes/{id}` | JWT | Detalle de la orden y su ejecución. |
 | GET | `/ordenes/{id}/estados` | JWT | Historial de transiciones (quién, cuándo y por qué). Implementado en S4-04. |
 | POST | `/ordenes/{id}/autorizar` | JWT | Segunda autorización de una orden grande. |
@@ -39,7 +40,7 @@
 | `OrdenCreada` | `/critico` → `/soporte` | ms09, ms12 |
 | `OrdenLista` | `/critico` | ms05 |
 | `OrdenEstadoCambiado` | `/critico` → `/soporte` | ms08, ms09, ms10, ms13 |
-| `OrdenCancelada` | `/critico` → `/soporte` | ms06, ms08, ms09 |
+| `OrdenCancelada` | `/critico` → `/soporte` | ms06, ms08, ms09. `motivo`: `USUARIO` o `VENCIMIENTO` (orden en cola que expiró; su estado queda `EXPIRADA`). ms06 libera la reserva igual en ambos casos. |
 
 ### Payload de `OrdenEstadoCambiado` (S4-04, pendiente de contrato definitivo)
 
