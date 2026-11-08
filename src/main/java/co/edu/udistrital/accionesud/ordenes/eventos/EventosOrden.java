@@ -59,6 +59,8 @@ public class EventosOrden {
         datos.put("lado", o.getLado().name());
         datos.put("reservaId", o.getReservaId() == null ? null : o.getReservaId().toString());
         datos.put("cantidadEjecutada", cantidadEjecutada.stripTrailingZeros().toPlainString());
+        datos.put("cantidadPendiente", o.getCantidad().subtract(cantidadEjecutada).max(BigDecimal.ZERO)
+            .stripTrailingZeros().toPlainString());
         datos.put("motivo", motivo);
         outbox.save(fabrica.nuevo(ORDEN_CANCELADA, "Orden", o.getId(), datos, ahora));
     }

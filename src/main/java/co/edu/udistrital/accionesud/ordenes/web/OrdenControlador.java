@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -140,7 +141,11 @@ public class OrdenControlador {
     @ApiResponse(responseCode = "404", description = "No existe o es de otro usuario")
     @ApiResponse(responseCode = "409", description = "Ya está en el broker (NO_CANCELABLE)")
     @PostMapping("/{id}/cancelar")
-    public OrdenDto cancelar(@Parameter(hidden = true) UsuarioAutenticado usuario, @PathVariable UUID id) {
-        return consulta.dto(ordenes.cancelar(usuario.id(), id));
+    public ResponseEntity<OrdenDto> cancelar(@Parameter(hidden = true) UsuarioAutenticado usuario,
+            @PathVariable UUID id) {
+        var orden = ordenes.cancelar(usuario.id(), id);
+        var dto = consulta.dto(orden);
+        return orden.getEstado() == EstadoOrden.CANCELADA
+            ? ResponseEntity.ok(dto) : ResponseEntity.accepted().body(dto);
     }
 }
