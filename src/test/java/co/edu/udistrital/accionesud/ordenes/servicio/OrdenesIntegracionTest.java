@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -22,9 +23,9 @@ import co.edu.udistrital.accionesud.ordenes.clientes.Mercados;
 import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.Accion;
 import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.Calendario;
 import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.EstadoMercado;
+import co.edu.udistrital.accionesud.ordenes.clientes.Ms05Ordenes;
 import co.edu.udistrital.accionesud.ordenes.clientes.ServicioNoDisponibleException;
 import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
-import co.edu.udistrital.accionesud.ordenes.clientes.Ms05Ordenes;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
 import co.edu.udistrital.accionesud.ordenes.eventos.EventoRecibido;
 import co.edu.udistrital.accionesud.ordenes.servicio.EjecucionesServicio.Resultado;
@@ -438,8 +439,16 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         mvc.perform(get("/ordenes/capacidad").param("ticker", "AAPL")).andExpect(status().isUnauthorized());
     }
 
+    private static Ms05Ordenes.EstadoExterno broker(String estado, boolean solicitada, String ejecutada,
+            String pendiente) {
+        return new Ms05Ordenes.EstadoExterno(estado, solicitada, new BigDecimal(ejecutada), new BigDecimal(pendiente));
+    }
+
+    private static final org.springframework.test.web.servlet.ResultMatcher NO_CANCELABLE =
+        jsonPath("$.codigo").value("NO_CANCELABLE");
+
     @Test
-    void seCancelaUnaOrdenEnColaPeroNoUnaYaEnviada() throws Exception {
+    void seCancelaUnaOrdenEnColaYOtraEnviadaSinEjecuciones() throws Exception {
         when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, Instant.now().plusSeconds(3600)));
         String enCola = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
         mvc.perform(como(post("/ordenes/" + enCola + "/cancelar")))
@@ -450,9 +459,98 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
 
         when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
         String enviada = crear(COMPRA_MARKET);
+        UUID id = UUID.fromString(enviada);
+        when(ms05.estado(id)).thenReturn(broker("accepted", false, "0", "10"));
+        when(ms05.cancelar(id)).thenReturn(broker("canceled", true, "0", "10"));
         mvc.perform(como(post("/ordenes/" + enviada + "/cancelar")))
-            .andExpect(status().isConflict())
-            .andExpect(jsonPath("$.codigo").value("NO_CANCELABLE"));
+            .andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("CANCELADA"));
+        assertThat(estado(enviada)).isEqualTo("CANCELADA");
+        assertThat(outbox(enviada)).contains("OrdenCancelada");
+
+        // Reintento: idempotente, no consulta otra vez al broker ni repite el evento.
+        mvc.perform(como(post("/ordenes/" + enviada + "/cancelar")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("CANCELADA"));
+        verify(ms05, times(1)).cancelar(id);
+        assertThat(outbox(enviada).stream().filter("OrdenCancelada"::equals).count()).isEqualTo(1);
+    }
+
+    @Test
+    void cancelarUnaOrdenParcialConservaLoEjecutado() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        assertThat(evento("OrdenEjecucionParcial", orden, ejecucion("4", "199.50"))).isEqualTo(Resultado.APLICADO);
+        UUID id = UUID.fromString(orden);
+        when(ms05.estado(id)).thenReturn(broker("partially_filled", false, "4", "6"));
+        when(ms05.cancelar(id)).thenReturn(broker("canceled", true, "4", "6"));
+
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("CANCELADA"));
+
+        assertThat(outbox(orden)).contains("OrdenCancelada");
+        mvc.perform(como(get("/ordenes/" + orden))).andExpect(jsonPath("$.cantidadEjecutada").value(4));
+    }
+
+    @Test
+    void noSeCancelaUnaOrdenYaEjecutadaEnElBroker() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        UUID id = UUID.fromString(orden);
+        when(ms05.estado(id)).thenReturn(broker("filled", false, "10", "0"));
+
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar")))
+            .andExpect(status().isConflict()).andExpect(NO_CANCELABLE);
+
+        verify(ms05, never()).cancelar(id);
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+        assertThat(outbox(orden)).doesNotContain("OrdenCancelada");
+    }
+
+    @Test
+    void siElBrokerEjecutaDuranteLaCancelacionGanaElBroker() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        UUID id = UUID.fromString(orden);
+        when(ms05.estado(id)).thenReturn(broker("accepted", false, "0", "10"));
+        when(ms05.cancelar(id)).thenThrow(new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
+            "ya ejecutada"));
+
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar")))
+            .andExpect(status().isConflict()).andExpect(NO_CANCELABLE);
+
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+        assertThat(outbox(orden)).doesNotContain("OrdenCancelada");
+
+        // Variante: ms05 responde 200 pero la orden ya quedó filled.
+        String otra = crear(COMPRA_MARKET);
+        UUID idOtra = UUID.fromString(otra);
+        when(ms05.estado(idOtra)).thenReturn(broker("accepted", false, "0", "10"));
+        when(ms05.cancelar(idOtra)).thenReturn(broker("filled", true, "10", "0"));
+        mvc.perform(como(post("/ordenes/" + otra + "/cancelar")))
+            .andExpect(status().isConflict()).andExpect(NO_CANCELABLE);
+        assertThat(estado(otra)).isEqualTo("ENVIADA");
+    }
+
+    @Test
+    void cancelacionPendienteNoCancelaLaOrden() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        UUID id = UUID.fromString(orden);
+        when(ms05.estado(id)).thenReturn(broker("accepted", false, "0", "10"));
+        when(ms05.cancelar(id)).thenReturn(broker("pending_cancel", true, "0", "10"));
+
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar"))).andExpect(status().isServiceUnavailable());
+
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+        assertThat(outbox(orden)).doesNotContain("OrdenCancelada");
+    }
+
+    @Test
+    void brokerNoDisponibleNoCancelaLaOrden() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        UUID id = UUID.fromString(orden);
+        when(ms05.estado(id)).thenReturn(broker("accepted", false, "0", "10"));
+        when(ms05.cancelar(id)).thenThrow(new ServicioNoDisponibleException("ms05 no respondió", null));
+
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar"))).andExpect(status().isServiceUnavailable());
+
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+        assertThat(outbox(orden)).doesNotContain("OrdenCancelada");
     }
 
     // ------------------------------------------------------------------ ejecuciones de ms05
