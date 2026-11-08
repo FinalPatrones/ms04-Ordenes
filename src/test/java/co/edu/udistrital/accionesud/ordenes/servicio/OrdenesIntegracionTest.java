@@ -24,6 +24,7 @@ import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.Calendario;
 import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.EstadoMercado;
 import co.edu.udistrital.accionesud.ordenes.clientes.ServicioNoDisponibleException;
 import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
+import co.edu.udistrital.accionesud.ordenes.clientes.Ms05Ordenes;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
 import co.edu.udistrital.accionesud.ordenes.eventos.EventoRecibido;
 import co.edu.udistrital.accionesud.ordenes.servicio.EjecucionesServicio.Resultado;
@@ -86,6 +87,9 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
 
     @MockitoBean
     private Fondos fondos;
+
+    @MockitoBean
+    private Ms05Ordenes ms05;
 
     private UUID usuario;
     private final UUID reserva = UUID.randomUUID();
