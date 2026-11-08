@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -31,13 +32,80 @@ public class PrevisualizacionServicio {
     private final Cotizaciones cotizaciones;
     private final Fondos fondos;
     private final BigDecimal margenMercado;
+    private final int diasHabiles;
 
     public PrevisualizacionServicio(Mercados mercados, Cotizaciones cotizaciones, Fondos fondos,
-            @Value("${ms04.margen-mercado:0.05}") BigDecimal margenMercado) {
+            @Value("${ms04.margen-mercado:0.02}") BigDecimal margenMercado,
+            @Value("${ms04.vencimiento.dias-habiles:2}") int diasHabiles) {
         this.mercados = mercados;
         this.cotizaciones = cotizaciones;
         this.fondos = fondos;
         this.margenMercado = margenMercado;
+        this.diasHabiles = diasHabiles;
+    }
+
+    /**
+     * Cuánto puede comprar y vender el usuario de una acción (letrero de Operar): acciones
+     * enteras que alcanzan con el saldo disponible pagando la comisión vigente y, a mercado,
+     * el margen por el cambio de precio entre la previsualización y la ejecución; y las
+     * acciones libres para vender (las apartadas en otras órdenes no cuentan).
+     */
+    public Capacidad capacidad(UUID usuarioId, String tickerPedido, TipoOrden tipo, BigDecimal precioLimite) {
+        validarTipo(tipo, precioLimite);
+        String ticker = tickerPedido.trim().toUpperCase(Locale.ROOT);
+        Accion accion = mercados.accion(ticker).filter(Accion::habilitada).orElseThrow(() ->
+            new RechazoOrdenException(RechazoOrdenException.ACCION_NO_DISPONIBLE,
+                "La acción " + ticker + " no está disponible para operar"));
+        BigDecimal precio = tipo == TipoOrden.LIMIT ? precioLimite : precioDeReferencia(ticker);
+        BigDecimal porcentaje = fondos.comision(accion.mercadoCodigo(), precio).porcentaje();
+        BigDecimal margen = tipo == TipoOrden.MARKET ? margenMercado : BigDecimal.ZERO;
+        BigDecimal saldo = fondos.validar(usuarioId, LadoOrden.COMPRA, ticker, BigDecimal.ONE, BigDecimal.ZERO)
+            .disponible();
+        BigDecimal libres = fondos.validar(usuarioId, LadoOrden.VENTA, ticker, BigDecimal.ONE, null).disponible();
+
+        long maximo = maximoComprable(precio, porcentaje, margen, saldo);
+        BigDecimal montoMaximo = maximo == 0 ? BigDecimal.ZERO.setScale(2)
+            : costoCompra(precio, porcentaje, margen, maximo);
+        return new Capacidad(ticker, accion.mercadoCodigo(), tipo, precio, porcentaje,
+            margen.movePointRight(2).stripTrailingZeros(), dinero(saldo), maximo, montoMaximo,
+            libres.setScale(0, RoundingMode.DOWN).longValue());
+    }
+
+    private static void validarTipo(TipoOrden tipo, BigDecimal precioLimite) {
+        if (tipo != TipoOrden.MARKET && tipo != TipoOrden.LIMIT) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "Por ahora solo se operan órdenes MARKET y LIMIT");
+        }
+        if (tipo == TipoOrden.LIMIT && (precioLimite == null || precioLimite.signum() <= 0)) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "Una orden LIMIT necesita el precio límite");
+        }
+    }
+
+    private BigDecimal precioDeReferencia(String ticker) {
+        return cotizaciones.ultimoPrecio(ticker).orElseThrow(() ->
+            new ServicioNoDisponibleException("No hay cotización de " + ticker + " para estimar la orden", null));
+    }
+
+    /** Acciones enteras cuyo costo (valor + comisión, más el margen a mercado) cabe en el saldo. */
+    static long maximoComprable(BigDecimal precio, BigDecimal porcentaje, BigDecimal margen, BigDecimal saldo) {
+        if (saldo.signum() <= 0 || precio.signum() <= 0) {
+            return 0;
+        }
+        BigDecimal factor = BigDecimal.ONE.add(porcentaje.movePointLeft(2)).multiply(BigDecimal.ONE.add(margen));
+        long n = saldo.divide(precio.multiply(factor), 0, RoundingMode.DOWN).longValue();
+        // El redondeo de la comisión y del margen puede pasarse por un centavo: se ajusta.
+        while (n > 0 && costoCompra(precio, porcentaje, margen, n).compareTo(saldo) > 0) {
+            n--;
+        }
+        return n;
+    }
+
+    /** Lo que se reserva al comprar {@code n} acciones: misma cuenta que la saga. */
+    static BigDecimal costoCompra(BigDecimal precio, BigDecimal porcentaje, BigDecimal margen, long n) {
+        BigDecimal valor = dinero(precio.multiply(BigDecimal.valueOf(n)));
+        BigDecimal comision = dinero(valor.multiply(porcentaje).movePointLeft(2));
+        return dinero(valor.add(comision).multiply(BigDecimal.ONE.add(margen)));
     }
 
     public Previsualizacion calcular(UUID usuarioId, SolicitudOrden s) {
@@ -75,8 +143,10 @@ public class PrevisualizacionServicio {
                     + " % adicional que se devuelve al ejecutarse." : ""));
         }
         if (!estado.abierto()) {
-            avisos.add("El mercado " + accion.mercadoCodigo() + " está cerrado: la orden quedará en cola hasta "
-                + "la próxima apertura si la confirma.");
+            avisos.add("El mercado " + accion.mercadoCodigo() + " está cerrado: si la confirma, la orden queda en "
+                + "cola hasta la próxima apertura con " + (compra ? "el saldo" : "las acciones")
+                + " apartado" + (compra ? "" : "s") + ". Si no se envía en " + diasHabiles
+                + " días hábiles, vence a medianoche y se devuelve lo apartado.");
         }
         if (!validacion.suficiente()) {
             avisos.add(compra ? "Saldo disponible insuficiente." : "No tiene suficientes acciones disponibles.");

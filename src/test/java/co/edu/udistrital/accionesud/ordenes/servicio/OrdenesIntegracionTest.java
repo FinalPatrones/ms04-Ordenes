@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -21,6 +20,7 @@ import co.edu.udistrital.accionesud.ordenes.clientes.Fondos.Comision;
 import co.edu.udistrital.accionesud.ordenes.clientes.Fondos.Validacion;
 import co.edu.udistrital.accionesud.ordenes.clientes.Mercados;
 import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.Accion;
+import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.Calendario;
 import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.EstadoMercado;
 import co.edu.udistrital.accionesud.ordenes.clientes.ServicioNoDisponibleException;
 import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
@@ -96,6 +96,8 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         when(mercados.accion(anyString())).thenAnswer(i -> Optional.of(
             new Accion(i.getArgument(0), "Empresa " + i.getArgument(0), "NASDAQ", true)));
         when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        when(mercados.calendario("NASDAQ")).thenReturn(
+            new Calendario(java.time.ZoneId.of("America/New_York"), java.util.Set.of()));
         when(cotizaciones.ultimoPrecio(anyString())).thenReturn(Optional.of(new BigDecimal("200")));
         when(fondos.comision(anyString(), any())).thenAnswer(i -> {
             BigDecimal base = i.getArgument(1);
@@ -158,9 +160,9 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
             .andExpect(jsonPath("$.valorEstimado").value(2000.00))
             .andExpect(jsonPath("$.comision").value(40.00))
             .andExpect(jsonPath("$.totalEstimado").value(2040.00))
-            .andExpect(jsonPath("$.montoAReservar").value(2142.00))
+            .andExpect(jsonPath("$.montoAReservar").value(2080.80))
             .andExpect(jsonPath("$.suficiente").value(true))
-            .andExpect(jsonPath("$.avisos[0]").value(Matchers.containsString("5 %")));
+            .andExpect(jsonPath("$.avisos[0]").value(Matchers.containsString("2 %")));
     }
 
     @Test
@@ -208,7 +210,7 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
 
         assertThat(estado(orden)).isEqualTo("ENVIADA");
         verify(fondos).reservar(eq(UUID.fromString(orden)), eq(usuario), eq(LadoOrden.COMPRA), eq("AAPL"),
-            eq("NASDAQ"), any(), eq(new BigDecimal("2142.00")));
+            eq("NASDAQ"), any(), eq(new BigDecimal("2080.80")));
         assertThat(outbox(orden)).containsExactlyInAnyOrder("OrdenEstadoCambiado", "OrdenCreada",
             "OrdenEstadoCambiado", "OrdenLista");
         String lista = jdbc.sql("SELECT payload::text FROM outbox WHERE agregado_id = CAST(:id AS UUID) "
@@ -243,7 +245,7 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
     @Test
     void sinSaldoNoSeCreaLaOrden() throws Exception {
         when(fondos.validar(any(), any(), anyString(), any(), any()))
-            .thenReturn(new Validacion(false, new BigDecimal("100.00"), new BigDecimal("2142.00")));
+            .thenReturn(new Validacion(false, new BigDecimal("100.00"), new BigDecimal("2080.80")));
         mvc.perform(como(post("/ordenes")).contentType(MediaType.APPLICATION_JSON).content(COMPRA_MARKET))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.codigo").value("FONDOS_INSUFICIENTES"));
@@ -302,8 +304,12 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         String orden = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
         assertThat(estado(orden)).isEqualTo("PENDIENTE");
         mvc.perform(como(get("/ordenes/pendientes")))
-            .andExpect(jsonPath("$[0].encolada").value(true));
-        verify(fondos, never()).reservar(any(), any(), any(), anyString(), anyString(), any(), any());
+            .andExpect(jsonPath("$[0].encolada").value(true))
+            .andExpect(jsonPath("$[0].expiraEn").isNotEmpty());
+        // El saldo queda apartado desde que se confirma, aunque la orden espere en cola.
+        verify(fondos, times(1)).reservar(eq(UUID.fromString(orden)), any(), any(), anyString(), anyString(),
+            any(), eq(new BigDecimal("2080.80")));
+        assertThat(outbox(orden)).doesNotContain("OrdenLista");
 
         // Aún cerrado: el programador no la toca.
         programada.ejecutar();
@@ -314,6 +320,118 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         assertThat(evento("MercadoAbierto", orden, Map.of("mercadoCodigo", "NASDAQ"))).isEqualTo(Resultado.APLICADO);
         programada.ejecutar();
         assertThat(estado(orden)).isEqualTo("ENVIADA");
+        // Al liberarse usa la reserva que ya tenía: no reserva dos veces.
+        verify(fondos, times(1)).reservar(any(), any(), any(), anyString(), anyString(), any(), any());
+        assertThat(outbox(orden)).contains("OrdenLista");
+    }
+
+    @Test
+    void siNoAlcanzaParaApartarAlEncolarQuedaRechazadaYFueraDeLaCola() throws Exception {
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, Instant.now().plusSeconds(3600)));
+        when(fondos.reservar(any(), any(), any(), anyString(), anyString(), any(), any()))
+            .thenThrow(new RechazoOrdenException("FONDOS_INSUFICIENTES", "Saldo insuficiente"));
+        String orden = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
+        assertThat(estado(orden)).isEqualTo("RECHAZADA");
+        assertThat(saga.liberarEn(UUID.fromString(orden))).isEmpty();
+    }
+
+    @Test
+    void siMs06NoRespondeAlEncolarSeReintentaYSigueEnCola() throws Exception {
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, Instant.now().plusSeconds(3600)));
+        when(fondos.reservar(any(), any(), any(), anyString(), anyString(), any(), any()))
+            .thenThrow(new ServicioNoDisponibleException("ms06 no respondió", null))
+            .thenReturn(reserva);
+        String orden = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+        assertThat(saga.reservasPorReintentar(Instant.now().plusSeconds(60))).contains(UUID.fromString(orden));
+
+        ordenServicio.avanzar(UUID.fromString(orden));
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+        assertThat(saga.liberarEn(UUID.fromString(orden))).isPresent();
+        assertThat(saga.reservasPorReintentar(Instant.now().plusSeconds(60))).doesNotContain(UUID.fromString(orden));
+        assertThat(outbox(orden)).doesNotContain("OrdenLista");
+    }
+
+    @Test
+    void aMedianocheExpiraLaColaVencidaYDevuelveLoApartado() throws Exception {
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, Instant.now().plusSeconds(3600)));
+        String orden = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
+        Instant expira = jdbc.sql("SELECT expira_en FROM orden WHERE id = CAST(:id AS UUID)").param("id", orden)
+            .query(java.time.OffsetDateTime.class).single().toInstant();
+        // Dos días hábiles completos: nunca antes de 48 h ni después de 5 días (fin de semana).
+        assertThat(expira).isBetween(Instant.now().plus(1, ChronoUnit.DAYS), Instant.now().plus(6, ChronoUnit.DAYS));
+
+        // Antes del vencimiento no la toca.
+        assertThat(ordenServicio.expirarVencidas(expira.minusSeconds(1))).isZero();
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+
+        assertThat(ordenServicio.expirarVencidas(expira)).isEqualTo(1);
+        assertThat(estado(orden)).isEqualTo("EXPIRADA");
+        assertThat(saga.liberarEn(UUID.fromString(orden))).isEmpty();
+        verify(fondos).liberar(reserva);
+        String cancelada = jdbc.sql("SELECT payload::text FROM outbox WHERE agregado_id = CAST(:id AS UUID) "
+            + "AND tipo_evento = 'OrdenCancelada'").param("id", orden).query(String.class).single();
+        assertThat(json.readTree(cancelada).path("motivo").stringValue()).isEqualTo("VENCIMIENTO");
+
+        // Ya expirada: ni se libera al abrir ni se vuelve a expirar.
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        programada.ejecutar();
+        assertThat(estado(orden)).isEqualTo("EXPIRADA");
+        assertThat(ordenServicio.expirarVencidas(expira.plusSeconds(3600))).isZero();
+    }
+
+    @Test
+    void lasOrdenesConElMercadoAbiertoNoVencenEnMs04() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        assertThat(jdbc.sql("SELECT expira_en FROM orden WHERE id = CAST(:id AS UUID)").param("id", orden)
+            .query(java.time.OffsetDateTime.class).optional()).isEmpty();
+    }
+
+    @Test
+    void sinCalendarioDeMs02ElVencimientoSoloDescuentaFinesDeSemana() throws Exception {
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, Instant.now().plusSeconds(3600)));
+        when(mercados.calendario("NASDAQ")).thenThrow(new ServicioNoDisponibleException("ms02 caído", null));
+        String orden = crear(COMPRA_MARKET.replace("}", ",\"confirmarEncolado\":true}"));
+        assertThat(estado(orden)).isEqualTo("PENDIENTE");
+        mvc.perform(como(get("/ordenes/" + orden))).andExpect(jsonPath("$.expiraEn").isNotEmpty());
+    }
+
+    // ------------------------------------------------------------------ capacidad
+
+    @Test
+    void diceCuantoPuedeComprarYVender() throws Exception {
+        when(fondos.validar(any(), eq(LadoOrden.COMPRA), anyString(), any(), any()))
+            .thenReturn(new Validacion(true, new BigDecimal("1000.00"), BigDecimal.ZERO));
+        when(fondos.validar(any(), eq(LadoOrden.VENTA), anyString(), any(), any()))
+            .thenReturn(new Validacion(true, new BigDecimal("12.5"), BigDecimal.ONE));
+
+        mvc.perform(como(get("/ordenes/capacidad").param("ticker", "aapl")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.ticker").value("AAPL"))
+            .andExpect(jsonPath("$.tipo").value("MARKET"))
+            .andExpect(jsonPath("$.margenPct").value(2))
+            .andExpect(jsonPath("$.porcentajeComision").value(2.00))
+            .andExpect(jsonPath("$.saldoDisponible").value(1000.00))
+            .andExpect(jsonPath("$.maximoCompra").value(4))
+            .andExpect(jsonPath("$.montoMaximoCompra").value(832.32))
+            .andExpect(jsonPath("$.maximoVenta").value(12));
+
+        mvc.perform(como(get("/ordenes/capacidad").param("ticker", "AAPL").param("tipo", "LIMIT")
+                .param("precioLimite", "100")))
+            .andExpect(jsonPath("$.margenPct").value(0))
+            .andExpect(jsonPath("$.maximoCompra").value(9));
+
+        mvc.perform(como(get("/ordenes/capacidad").param("ticker", "AAPL").param("tipo", "LIMIT")))
+            .andExpect(status().isUnprocessableContent());
+        mvc.perform(como(get("/ordenes/capacidad").param("ticker", "AAPL").param("tipo", "STOP_LOSS")))
+            .andExpect(status().isUnprocessableContent());
+        when(mercados.accion("ZZZZ")).thenReturn(Optional.empty());
+        mvc.perform(como(get("/ordenes/capacidad").param("ticker", "ZZZZ")))
+            .andExpect(status().isUnprocessableContent());
+        when(cotizaciones.ultimoPrecio("NOPX")).thenReturn(Optional.empty());
+        mvc.perform(como(get("/ordenes/capacidad").param("ticker", "NOPX")))
+            .andExpect(status().isServiceUnavailable());
+        mvc.perform(get("/ordenes/capacidad").param("ticker", "AAPL")).andExpect(status().isUnauthorized());
     }
 
     @Test

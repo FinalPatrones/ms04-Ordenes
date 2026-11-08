@@ -54,6 +54,22 @@ class ClientesHttpTest {
     }
 
     @Test
+    void ms02EntregaElCalendarioConZonaYFeriados() {
+        servidor.expect(requestTo("http://servicio/mercados/NYSE/calendario")).andRespond(withSuccess(
+            "{\"codigo\":\"NYSE\",\"zonaHoraria\":\"America/New_York\",\"feriados\":[{\"fecha\":\"2026-11-26\","
+                + "\"nombre\":\"Thanksgiving\"},{\"fecha\":\"\"}],\"horariosEspeciales\":[{\"fecha\":\"2026-11-27\"}]}",
+            MediaType.APPLICATION_JSON));
+        servidor.expect(requestTo("http://servicio/mercados/LSE/calendario")).andRespond(withServerError());
+        Mercados ms02 = new ClientesHttp.Ms02(constructor.build(), json);
+
+        var calendario = ms02.calendario("NYSE");
+        assertThat(calendario.zona()).isEqualTo(java.time.ZoneId.of("America/New_York"));
+        assertThat(calendario.feriados()).containsExactly(java.time.LocalDate.parse("2026-11-26"));
+        assertThatThrownBy(() -> ms02.calendario("LSE")).isInstanceOf(ServicioNoDisponibleException.class);
+        servidor.verify();
+    }
+
+    @Test
     void unaRespuestaQueNoEsJsonEsUnServicioNoDisponible() {
         servidor.expect(requestTo("http://servicio/acciones/AAPL"))
             .andRespond(withSuccess("<!doctype html><title>x</title>", MediaType.TEXT_HTML));

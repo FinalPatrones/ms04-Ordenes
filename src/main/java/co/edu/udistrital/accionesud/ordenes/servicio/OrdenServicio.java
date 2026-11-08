@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -30,10 +31,16 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Saga orquestada de compra y venta (S4-06 · S4-09 · CU-02 · CU-10):
  * <ol>
  *   <li>El usuario confirma: la orden queda PENDIENTE (OrdenCreada). Con el mercado cerrado
- *       y la confirmación del usuario, queda en cola en db01 hasta la apertura.</li>
- *   <li>Reserva síncrona en ms06 (fondos o acciones). Si no alcanza: RECHAZADA. Si ms06 no
- *       responde: se reintenta (programador) hasta {@code ms04.saga.intentos} veces.</li>
- *   <li>ENVIADA y {@code OrdenLista} para ms05, en la misma transacción (outbox).</li>
+ *       y la confirmación del usuario, queda en cola en db01 hasta la apertura, con un
+ *       vencimiento de {@code ms04.vencimiento.dias-habiles} días hábiles ({@link PlazoEncolado}).</li>
+ *   <li>Reserva síncrona en ms06 (fondos o acciones) <b>al confirmar, también en cola</b>: el
+ *       saldo queda apartado y no se puede encolar más de lo que se tiene. Si no alcanza:
+ *       RECHAZADA. Si ms06 no responde: se reintenta (programador) hasta
+ *       {@code ms04.saga.intentos} veces.</li>
+ *   <li>Fuera de la cola: ENVIADA y {@code OrdenLista} para ms05, en la misma transacción
+ *       (outbox). Una orden en cola se envía al liberarse, con la reserva que ya tiene.</li>
+ *   <li>Si la cola no se libera a tiempo, a medianoche pasa a EXPIRADA y se devuelve lo
+ *       apartado ({@code OrdenCancelada} con motivo {@code VENCIMIENTO}).</li>
  *   <li>ms05 informa ejecuciones o el rechazo (ver {@link EjecucionesServicio}); ms06
  *       liquida o compensa con los mismos eventos.</li>
  * </ol>
@@ -52,13 +59,14 @@ public class OrdenServicio {
     private final OrdenEstadoServicio estados;
     private final PrevisualizacionServicio previsualizacion;
     private final Fondos fondos;
+    private final PlazoEncolado plazo;
     private final EventosOrden eventos;
     private final TransactionTemplate transaccion;
     private final Clock reloj;
     private final int intentosMaximos;
 
     public OrdenServicio(OrdenRepositorio ordenes, SagaRepositorio saga, OrdenEstadoServicio estados,
-            PrevisualizacionServicio previsualizacion, Fondos fondos, EventosOrden eventos,
+            PrevisualizacionServicio previsualizacion, Fondos fondos, PlazoEncolado plazo, EventosOrden eventos,
             PlatformTransactionManager transacciones, Clock reloj,
             @Value("${ms04.saga.intentos:5}") int intentosMaximos) {
         this.ordenes = ordenes;
@@ -66,6 +74,7 @@ public class OrdenServicio {
         this.estados = estados;
         this.previsualizacion = previsualizacion;
         this.fondos = fondos;
+        this.plazo = plazo;
         this.eventos = eventos;
         this.transaccion = new TransactionTemplate(transacciones);
         this.reloj = reloj;
@@ -83,10 +92,11 @@ public class OrdenServicio {
         }
         Previsualizacion p = previsualizacion.calcular(usuarioId, s);
         exigirQueSePuedaCrear(s, p);
-        Orden orden = transaccion.execute(estado -> registrar(usuarioId, s, p, claveLimpia));
-        if (p.mercadoAbierto()) {
-            avanzar(orden.getId());
-        }
+        // El calendario de ms02 se consulta fuera de la transacción (HTTP).
+        Instant expiraEn = p.mercadoAbierto() ? null : plazo.expiraEn(p.mercadoCodigo(), reloj.instant());
+        Orden orden = transaccion.execute(estado -> registrar(usuarioId, s, p, claveLimpia, expiraEn));
+        // Abierta o en cola, se reserva ya: en cola el saldo queda apartado hasta la apertura.
+        avanzar(orden.getId());
         return ordenes.findById(orden.getId()).orElse(orden);
     }
 
@@ -105,11 +115,16 @@ public class OrdenServicio {
         }
     }
 
-    private Orden registrar(UUID usuarioId, SolicitudOrden s, Previsualizacion p, String clave) {
+    private Orden registrar(UUID usuarioId, SolicitudOrden s, Previsualizacion p, String clave,
+            Instant expiraEn) {
         Instant ahora = reloj.instant();
-        Orden orden = ordenes.saveAndFlush(Orden.crear(new DatosOrden(usuarioId, p.ticker(), p.mercadoCodigo(),
+        Orden nueva = Orden.crear(new DatosOrden(usuarioId, p.ticker(), p.mercadoCodigo(),
             s.lado(), s.tipo(), Vigencia.DIA, s.cantidad(), s.precioLimite(), p.totalEstimado(), p.comision(),
-            clave), ahora));
+            clave), ahora);
+        if (expiraEn != null) {
+            nueva.fijarVencimiento(expiraEn);
+        }
+        Orden orden = ordenes.saveAndFlush(nueva);
         estados.publicarCreacion(orden);
         eventos.creada(orden, !p.mercadoAbierto(), ahora);
         saga.paso(orden.getId(), "RESERVAR", ahora);
@@ -123,38 +138,104 @@ public class OrdenServicio {
     }
 
     /**
-     * Paso de reserva y envío. No hace nada si la orden ya no está PENDIENTE o sigue en cola.
+     * Paso de reserva y envío. Reserva si aún no tiene reserva (al confirmar, aunque esté en
+     * cola) y envía solo si ya no está en cola. No hace nada si la orden ya no está PENDIENTE.
      * Lo llaman la creación y el programador (encoladas liberadas y reintentos).
      */
     public void avanzar(UUID ordenId) {
         Orden orden = ordenes.findById(ordenId).orElseThrow(() -> new OrdenNoEncontradaException(ordenId));
-        if (orden.getEstado() != EstadoOrden.PENDIENTE || saga.liberarEn(ordenId).isPresent()) {
+        if (orden.getEstado() != EstadoOrden.PENDIENTE) {
             return;
         }
-        UUID reserva;
-        try {
-            BigDecimal monto = previsualizacion.montoReserva(orden);
-            reserva = fondos.reservar(orden.getId(), orden.getUsuarioId(), orden.getLado(), orden.getTicker(),
-                orden.getMercadoCodigo(), orden.getCantidad(), monto);
-        } catch (RechazoOrdenException e) {
-            transaccion.executeWithoutResult(estado -> {
-                estados.cambiarEstado(ordenId, EstadoOrden.RECHAZADA, ActorOrden.MS06, SISTEMA,
-                    "Reserva rechazada por ms06: " + e.getMessage());
-                saga.paso(ordenId, "TERMINADA", reloj.instant());
-            });
-            return;
-        } catch (ServicioNoDisponibleException e) {
-            fallo(ordenId, e.getMessage());
+        boolean enCola = saga.liberarEn(ordenId).isPresent();
+        UUID reserva = orden.getReservaId();
+        if (reserva == null) {
+            try {
+                BigDecimal monto = previsualizacion.montoReserva(orden);
+                reserva = fondos.reservar(orden.getId(), orden.getUsuarioId(), orden.getLado(), orden.getTicker(),
+                    orden.getMercadoCodigo(), orden.getCantidad(), monto);
+            } catch (RechazoOrdenException e) {
+                transaccion.executeWithoutResult(estado -> {
+                    Instant ahora = reloj.instant();
+                    estados.cambiarEstado(ordenId, EstadoOrden.RECHAZADA, ActorOrden.MS06, SISTEMA,
+                        "Reserva rechazada por ms06: " + e.getMessage());
+                    saga.liberar(ordenId, ahora);
+                    saga.paso(ordenId, "TERMINADA", ahora);
+                });
+                return;
+            } catch (ServicioNoDisponibleException e) {
+                fallo(ordenId, e.getMessage());
+                return;
+            }
+        } else if (enCola) {
             return;
         }
+        UUID reservada = reserva;
         transaccion.executeWithoutResult(estado -> {
             Orden actual = ordenes.findById(ordenId).orElseThrow();
-            actual.asignarReserva(reserva);
+            if (actual.getReservaId() == null) {
+                actual.asignarReserva(reservada);
+            }
+            if (enCola) {
+                // Saldo apartado; la orden espera la apertura. El paso sigue en RESERVAR, pero ya
+                // no se reintenta (tiene reserva_id).
+                saga.paso(ordenId, "RESERVAR", reloj.instant());
+                return;
+            }
             estados.cambiarEstado(ordenId, EstadoOrden.ENVIADA, ActorOrden.SISTEMA, SISTEMA,
-                "Reserva " + reserva + " confirmada por ms06; orden enviada a ms05.");
+                "Reserva " + reservada + " confirmada por ms06; orden enviada a ms05.");
             eventos.lista(actual, reloj.instant());
             saga.paso(ordenId, "ENVIAR", reloj.instant());
         });
+    }
+
+    /**
+     * Pasa a EXPIRADA las órdenes PENDIENTE cuyo vencimiento llegó (las de la cola que no se
+     * liberaron en el plazo) y devuelve lo apartado en ms06. Devuelve cuántas expiró.
+     */
+    public int expirarVencidas(Instant ahora) {
+        int total = 0;
+        int enLote;
+        List<UUID> lote;
+        do {
+            lote = saga.vencidas(ahora);
+            enLote = 0;
+            for (UUID ordenId : lote) {
+                if (expirar(ordenId, ahora)) {
+                    enLote++;
+                }
+            }
+            total += enLote;
+            // Si un lote completo no avanzó (todas fallaron), se deja para la siguiente noche.
+        } while (lote.size() == SagaRepositorio.LOTE_VENCIDAS && enLote > 0);
+        return total;
+    }
+
+    private boolean expirar(UUID ordenId, Instant ahora) {
+        Orden expirada;
+        try {
+            expirada = transaccion.execute(estado -> {
+                Orden o = estados.cambiarEstado(ordenId, EstadoOrden.EXPIRADA, ActorOrden.SISTEMA, SISTEMA,
+                    "Venció en cola: no se liberó en el plazo de días hábiles; se devuelve lo apartado.");
+                saga.liberar(ordenId, ahora);
+                saga.paso(ordenId, "TERMINADA", ahora);
+                eventos.cancelada(o, "VENCIMIENTO", BigDecimal.ZERO, ahora);
+                return o;
+            });
+        } catch (RuntimeException e) {
+            LOG.error("No se pudo expirar la orden {}", ordenId, e);
+            return false;
+        }
+        if (expirada != null && expirada.getReservaId() != null) {
+            try {
+                fondos.liberar(expirada.getReservaId());
+            } catch (RuntimeException e) {
+                // ms06 también la libera al consumir OrdenCancelada; no se reintenta aquí.
+                LOG.warn("ms06 no liberó la reserva {} de la orden {}: {}", expirada.getReservaId(), ordenId,
+                    e.getMessage());
+            }
+        }
+        return true;
     }
 
     private void fallo(UUID ordenId, String error) {
