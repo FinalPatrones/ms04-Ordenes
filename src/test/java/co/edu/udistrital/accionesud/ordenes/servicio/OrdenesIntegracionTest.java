@@ -251,8 +251,9 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
                 .content("{\"ticker\":\"AAPL\",\"lado\":\"VENTA\",\"tipo\":\"MARKET\",\"cantidad\":10}"))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.codigo").value("ACCIONES_INSUFICIENTES"));
-        mvc.perform(como(get("/ordenes"))).andExpect(jsonPath("$.length()").value(0));
-    }
+        mvc.perform(como(get("/ordenes")))
+            .andExpect(jsonPath("$.content.length()").value(0))
+            .andExpect(jsonPath("$.totalElements").value(0));    }
 
     @Test
     void unRestringidoNoCreaOrdenes() throws Exception {
@@ -355,9 +356,10 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
             .andExpect(jsonPath("$.cantidadEjecutada").value(10))
             .andExpect(jsonPath("$.precioPromedio").value(200.1));
         mvc.perform(como(get("/ordenes")).param("estado", "EJECUTADA"))
-            .andExpect(jsonPath("$[0].id").value(orden));
+            .andExpect(jsonPath("$.content[0].id").value(orden))
+            .andExpect(jsonPath("$.totalElements").value(1));
         mvc.perform(como(get("/ordenes")).param("ticker", "aapl"))
-            .andExpect(jsonPath("$[0].ticker").value("AAPL"));
+            .andExpect(jsonPath("$.content[0].ticker").value("AAPL"));
         // Una orden terminada ignora eventos tardíos.
         assertThat(evento("OrdenRechazada", orden, Map.of("motivo", "tarde"))).isEqualTo(Resultado.IGNORADO);
     }

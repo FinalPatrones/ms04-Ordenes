@@ -2,18 +2,21 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
+
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
 		<version>4.1.1</version>
-		<relativePath/> <!-- lookup parent from repository -->
+		<relativePath/>
 	</parent>
+
 	<groupId>co.edu.udistrital.accionesud</groupId>
 	<artifactId>ms04-ordenes</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>ms04-ordenes</name>
 	<description>ms04 Ordenes - Acciones UD</description>
 	<url/>
+
 	<licenses>
 		<license/>
 	</licenses>
@@ -26,78 +29,100 @@
 		<tag/>
 		<url/>
 	</scm>
+
 	<properties>
 		<java.version>17</java.version>
 		<checkstyle.version>10.26.1</checkstyle.version>
 		<springdoc.version>3.1.1</springdoc.version>
 	</properties>
+
 	<dependencies>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator</artifactId>
 		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-validation</artifactId>
 		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc</artifactId>
 		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-jpa</artifactId>
 		</dependency>
+
+		<!-- JDBC para configurar el enrutamiento entre db01 y db02. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-jdbc</artifactId>
+		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-flyway</artifactId>
 		</dependency>
+
 		<dependency>
 			<groupId>org.flywaydb</groupId>
 			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
+
 		<dependency>
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
 			<scope>runtime</scope>
 		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-amqp</artifactId>
 		</dependency>
+
 		<!-- Clientes HTTP de ms02, ms03 y ms06 por la red backend (saga síncrona). -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-restclient</artifactId>
 		</dependency>
-		<!-- Documentación OpenAPI: /docs/openapi.json y Swagger UI en /docs/ (repositorios/CLAUDE.md §10). -->
+
+		<!-- Documentación OpenAPI. -->
 		<dependency>
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
 			<version>${springdoc.version}</version>
 		</dependency>
 
+		<!-- Dependencias de pruebas. -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+
 		<dependency>
 			<groupId>com.h2database</groupId>
 			<artifactId>h2</artifactId>
 			<scope>test</scope>
 		</dependency>
+
 		<!-- PostgreSQL real para las pruebas de la saga (Flyway, JSONB, triggers). -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-testcontainers</artifactId>
 			<scope>test</scope>
 		</dependency>
+
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-postgresql</artifactId>
 			<scope>test</scope>
 		</dependency>
+
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-junit-jupiter</artifactId>
@@ -109,6 +134,7 @@
 			<artifactId>spring-boot-starter-validation-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc-test</artifactId>
@@ -122,6 +148,7 @@
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
 			</plugin>
+
 			<!-- Chequeo del lenguaje: javac con todas las advertencias como error. -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
@@ -133,6 +160,7 @@
 					</compilerArgs>
 				</configuration>
 			</plugin>
+
 			<!-- Linter 1: estilo y convenciones (config/checkstyle.xml). -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
@@ -161,6 +189,7 @@
 					</execution>
 				</executions>
 			</plugin>
+
 			<!-- Linter 2: defectos y malas prácticas (config/pmd.xml). -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
@@ -184,6 +213,7 @@
 					</execution>
 				</executions>
 			</plugin>
+
 			<!-- Cobertura (DoD >= 80 %). -->
 			<plugin>
 				<groupId>org.jacoco</groupId>
@@ -230,5 +260,4 @@
 			</plugin>
 		</plugins>
 	</build>
-
 </project>

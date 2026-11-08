@@ -20,6 +20,10 @@ public record OrdenDto(UUID id, String ticker, String mercadoCodigo, LadoOrden l
     public static OrdenDto de(Orden o, Ejecutado ejecutado, Instant liberarEn) {
         List<TransicionEstado> transiciones = o.getTransiciones();
         String motivo = transiciones.isEmpty() ? null : transiciones.get(transiciones.size() - 1).getMotivo();
+        return de(o, ejecutado, liberarEn, motivo);
+    }
+
+    public static OrdenDto de(Orden o, Ejecutado ejecutado, Instant liberarEn, String motivo) {
         return new OrdenDto(o.getId(), o.getTicker(), o.getMercadoCodigo(), o.getLado(), o.getTipo(),
             o.getVigencia() == null ? null : o.getVigencia().name(),
             o.getCantidad() == null ? null : o.getCantidad().stripTrailingZeros(), o.getPrecioLimite(),
