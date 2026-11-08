@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -120,6 +121,63 @@ public class SagaRepositorio {
             FROM ejecucion_orden WHERE orden_id = :orden""")
             .param(ORDEN, ordenId).query((rs, n) -> new Ejecutado(rs.getBigDecimal(1), rs.getBigDecimal(2))).single();
     }
+
+    /** Agrega las ejecuciones de toda una página en una sola consulta. */
+    public java.util.Map<UUID, Ejecutado> ejecutados(Collection<UUID> ordenIds) {
+        if (ordenIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+
+        return jdbc.sql("""
+            SELECT orden_id, COALESCE(SUM(cantidad), 0),
+                CASE WHEN SUM(cantidad) > 0 THEN ROUND(SUM(cantidad * precio) / SUM(cantidad), 4) END
+            FROM ejecucion_orden WHERE orden_id IN (:ordenes)
+            GROUP BY orden_id""")
+            .param("ordenes", ordenIds)
+            .query((rs, n) -> java.util.Map.entry(rs.getObject(1, UUID.class),
+                new Ejecutado(rs.getBigDecimal(2), rs.getBigDecimal(3))))
+            .list().stream().collect(java.util.stream.Collectors.toMap(
+                java.util.Map.Entry::getKey,
+                java.util.Map.Entry::getValue));
+    }
+
+    /** Obtiene el momento de liberación de las órdenes encoladas de una página. */
+    public java.util.Map<UUID, Instant> liberarEn(Collection<UUID> ordenIds) {
+        if (ordenIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+
+        return jdbc.sql("""
+            SELECT orden_id, liberar_en FROM orden_encolada
+            WHERE orden_id IN (:ordenes) AND liberada_en IS NULL""")
+            .param("ordenes", ordenIds)
+            .query((rs, n) -> java.util.Map.entry(rs.getObject(1, UUID.class),
+                rs.getObject(2, OffsetDateTime.class).toInstant()))
+            .list().stream().collect(java.util.stream.Collectors.toMap(
+                java.util.Map.Entry::getKey,
+                java.util.Map.Entry::getValue));
+    }
+
+    /** Obtiene solo el motivo de la transición más reciente de cada orden. */
+    public java.util.Map<UUID, String> ultimosMotivos(Collection<UUID> ordenIds) {
+        if (ordenIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+
+        return jdbc.sql("""
+            SELECT orden_id, motivo FROM (
+                SELECT orden_id, motivo,
+                    ROW_NUMBER() OVER (PARTITION BY orden_id ORDER BY numero DESC) AS fila
+                FROM transicion_estado WHERE orden_id IN (:ordenes)
+            ) historial WHERE fila = 1""")
+            .param("ordenes", ordenIds)
+            .query((rs, n) -> new java.util.AbstractMap.SimpleEntry<>(
+                rs.getObject(1, UUID.class), rs.getString(2)))
+            .list().stream().collect(java.util.stream.Collectors.toMap(
+                java.util.Map.Entry::getKey,
+                java.util.Map.Entry::getValue));
+    }
+
 
     /** Lo ejecutado de una orden. */
     public record Ejecutado(BigDecimal cantidad, BigDecimal precioPromedio) {

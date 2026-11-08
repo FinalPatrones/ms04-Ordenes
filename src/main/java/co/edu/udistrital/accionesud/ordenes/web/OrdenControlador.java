@@ -2,7 +2,9 @@ package co.edu.udistrital.accionesud.ordenes.web;
 
 import co.edu.udistrital.accionesud.ordenes.config.OpenApiConfig;
 import co.edu.udistrital.accionesud.ordenes.dominio.EstadoOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
+import co.edu.udistrital.accionesud.ordenes.dominio.TipoOrden;
 import co.edu.udistrital.accionesud.ordenes.servicio.ConsultaOrdenes;
 import co.edu.udistrital.accionesud.ordenes.servicio.OrdenServicio;
 import co.edu.udistrital.accionesud.ordenes.servicio.Previsualizacion;
@@ -14,9 +16,14 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/ordenes")
 @Tag(name = OpenApiConfig.TAG_ORDENES)
 @SecurityRequirement(name = OpenApiConfig.JWT)
+@Validated
 public class OrdenControlador {
 
     private final PrevisualizacionServicio previsualizacion;
@@ -80,13 +88,19 @@ public class OrdenControlador {
         return consulta.dto(ordenes.crear(usuario.id(), solicitud, clave));
     }
 
-    @Operation(summary = "Historial de órdenes del usuario (filtro por estado o ticker)")
-    @ApiResponse(responseCode = "200", description = "Órdenes, de la más reciente a la más vieja")
+    @Operation(summary = "Historial paginado de órdenes del usuario",
+        description = "Combina filtros por estado, ticker, tipo, lado y rango de fechas. "
+            + "Las consultas se dirigen a db02.")
+    @ApiResponse(responseCode = "200", description = "Órdenes paginadas, de la más reciente a la más vieja")
     @GetMapping
-    public List<OrdenDto> historial(@Parameter(hidden = true) UsuarioAutenticado usuario,
+    public PaginaOrdenes historial(@Parameter(hidden = true) UsuarioAutenticado usuario,
             @RequestParam(required = false) EstadoOrden estado, @RequestParam(required = false) String ticker,
-            @RequestParam(defaultValue = "0") int pagina, @RequestParam(defaultValue = "20") int tamano) {
-        return consulta.historial(usuario.id(), estado, ticker, pagina, tamano);
+            @RequestParam(required = false) TipoOrden tipoOrden, @RequestParam(required = false) LadoOrden lado,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant desde,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant hasta,
+            @RequestParam(name = "page", defaultValue = "0") @Min(0) int pagina,
+            @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int tamano) {
+        return consulta.historial(usuario.id(), estado, ticker, tipoOrden, lado, desde, hasta, pagina, tamano);
     }
 
     @Operation(summary = "Órdenes abiertas: en cola, enviadas o en ejecución")
