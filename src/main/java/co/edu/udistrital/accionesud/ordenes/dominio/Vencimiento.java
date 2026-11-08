@@ -4,6 +4,7 @@ import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
 
@@ -13,6 +14,8 @@ import java.util.Set;
  * sea feriado del mercado. Ej.: confirmada el sábado, con 2 días → vence el miércoles a las 00:00.
  */
 public final class Vencimiento {
+
+    private static final Set<DayOfWeek> FIN_DE_SEMANA = EnumSet.of(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY);
 
     private Vencimiento() {
     }
@@ -36,7 +39,6 @@ public final class Vencimiento {
     }
 
     static boolean esHabil(LocalDate dia, Set<LocalDate> feriados) {
-        DayOfWeek d = dia.getDayOfWeek();
-        return d != DayOfWeek.SATURDAY && d != DayOfWeek.SUNDAY && !feriados.contains(dia);
+        return !FIN_DE_SEMANA.contains(dia.getDayOfWeek()) && !feriados.contains(dia);
     }
 }
