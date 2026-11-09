@@ -534,7 +534,8 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         when(ms05.estado(id)).thenReturn(broker("accepted", false, "0", "10"));
         when(ms05.cancelar(id)).thenReturn(broker("pending_cancel", true, "0", "10"));
 
-        mvc.perform(como(post("/ordenes/" + orden + "/cancelar"))).andExpect(status().isServiceUnavailable());
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar")))
+            .andExpect(status().isAccepted()).andExpect(jsonPath("$.estado").value("ENVIADA"));
 
         assertThat(estado(orden)).isEqualTo("ENVIADA");
         assertThat(outbox(orden)).doesNotContain("OrdenCancelada");

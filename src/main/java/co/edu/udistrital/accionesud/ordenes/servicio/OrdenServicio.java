@@ -262,6 +262,9 @@ public class OrdenServicio {
         if (orden.getEstado() == EstadoOrden.PENDIENTE) {
             return cancelarPendiente(usuarioId, ordenId);
         }
+        if (orden.getEstado() == EstadoOrden.CANCELADA) {
+        return orden;
+        }
         if (orden.getEstado() == EstadoOrden.EJECUTADA) {
             throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
                 "La orden ya fue ejecutada completamente");
@@ -290,6 +293,10 @@ public class OrdenServicio {
         }
         if (estadoCancelacion.pendiente()) {
             return orden;
+        }
+        if ("filled".equalsIgnoreCase(estadoCancelacion.estado())) {
+        throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
+            "La orden se ejecutó completamente antes de poder cancelarse");
         }
         if (!estadoCancelacion.confirmado()) {
             throw new ServicioNoDisponibleException("ms05 no confirmó la cancelación", null);
