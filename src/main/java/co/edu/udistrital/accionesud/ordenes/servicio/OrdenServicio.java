@@ -1,3 +1,4 @@
+
 package co.edu.udistrital.accionesud.ordenes.servicio;
 
 import co.edu.udistrital.accionesud.ordenes.clientes.Fondos;
@@ -69,8 +70,7 @@ public class OrdenServicio {
 
     public OrdenServicio(OrdenRepositorio ordenes, SagaRepositorio saga, OrdenEstadoServicio estados,
             PrevisualizacionServicio previsualizacion, Fondos fondos, Ms05Ordenes ms05, PlazoEncolado plazo,
-            EventosOrden eventos,
-            PlatformTransactionManager transacciones, Clock reloj,
+            EventosOrden eventos, PlatformTransactionManager transacciones, Clock reloj,
             @Value("${ms04.saga.intentos:5}") int intentosMaximos) {
         this.ordenes = ordenes;
         this.saga = saga;
@@ -264,8 +264,21 @@ public class OrdenServicio {
             return cancelarPendiente(usuarioId, ordenId);
         }
         if (orden.getEstado() == EstadoOrden.CANCELADA) {
-            return orden; // reintento: ya está cancelada, no se repite nada
+            return orden;
         }
+
+        validarEstadoLocalCancelacion(orden);
+
+        Ms05Ordenes.EstadoExterno estadoCancelacion = cancelarEnBroker(ordenId);
+        if (estadoCancelacion == null) {
+            return orden;
+        }
+
+        return registrarCancelacionConfirmada(usuarioId, ordenId, estadoCancelacion);
+    }
+
+    /** Verifica que el estado local permita solicitar la cancelación al broker. */
+    private void validarEstadoLocalCancelacion(Orden orden) {
         if (orden.getEstado() == EstadoOrden.EJECUTADA) {
             throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
                 "La orden ya fue ejecutada completamente");
@@ -274,62 +287,100 @@ public class OrdenServicio {
             throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
                 "La orden está " + orden.getEstado() + " y no puede cancelarse");
         }
+    }
 
+    /**
+     * Consulta el estado externo y solicita la cancelación.
+     * Devuelve null cuando el broker informa que la cancelación sigue pendiente.
+     */
+    private Ms05Ordenes.EstadoExterno cancelarEnBroker(UUID ordenId) {
         Ms05Ordenes.EstadoExterno estadoPrevio = ms05.estado(ordenId);
+
         if (estadoPrevio.pendiente()) {
-            return orden; // el controlador responde 202: la solicitud sigue en curso
+            return null;
         }
-        if ("filled".equalsIgnoreCase(estadoPrevio.estado())) {
-            throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
-                "La orden ya fue ejecutada completamente en el broker");
-        }
-        Ms05Ordenes.EstadoExterno estadoCancelacion;
-        if ("canceled".equalsIgnoreCase(estadoPrevio.estado()) && estadoPrevio.cancelacionSolicitada()) {
-            estadoCancelacion = estadoPrevio;
-        } else if ("canceled".equalsIgnoreCase(estadoPrevio.estado())) {
+
+        validarNoEjecutadaEnBroker(estadoPrevio.estado(),
+            "La orden ya fue ejecutada completamente en el broker");
+
+        if ("canceled".equalsIgnoreCase(estadoPrevio.estado())) {
+            if (estadoPrevio.cancelacionSolicitada()) {
+                return estadoPrevio;
+            }
             throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
                 "La orden ya fue cancelada externamente en el broker");
-        } else {
-            estadoCancelacion = ms05.cancelar(ordenId);
         }
-        if (estadoCancelacion.pendiente()) {
-            return orden; // 202: el broker aún no confirma; la orden conserva su estado
+
+        Ms05Ordenes.EstadoExterno resultado = ms05.cancelar(ordenId);
+
+        if (resultado.pendiente()) {
+            return null;
         }
-        if ("filled".equalsIgnoreCase(estadoCancelacion.estado())) {
-            throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
-                "La orden se ejecutó completamente antes de poder cancelarse");
-        }
-        if (!estadoCancelacion.confirmado()) {
+
+        validarNoEjecutadaEnBroker(resultado.estado(),
+            "La orden se ejecutó completamente antes de poder cancelarse");
+
+        if (!resultado.confirmado()) {
             throw new ServicioNoDisponibleException("ms05 no confirmó la cancelación", null);
         }
 
-        return transaccion.execute(contexto -> {
-            Instant ahora = reloj.instant();
-            Orden actual = ordenes.findLockedByUsuarioIdAndId(usuarioId, ordenId)
-                .orElseThrow(() -> new OrdenNoEncontradaException(ordenId));
-            if (actual.getEstado() == EstadoOrden.EJECUTADA) {
-                throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
-                    "La orden fue ejecutada completamente y ya no puede cancelarse");
-            }
-            if (actual.getEstado() == EstadoOrden.CANCELADA) {
-                return actual;
-            }
-            if (actual.getEstado() != EstadoOrden.ENVIADA && actual.getEstado() != EstadoOrden.EN_EJECUCION) {
-                throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
-                    "La orden cambió de estado y ya no puede cancelarse");
-            }
-            BigDecimal ejecutada = saga.ejecutado(ordenId).cantidad()
-                .max(estadoCancelacion.cantidadEjecutada());
-            boolean remanente = actual.getEstado() == EstadoOrden.EN_EJECUCION || ejecutada.signum() > 0;
-            Orden cancelada = remanente
-                ? estados.cancelarRemanente(ordenId, ActorOrden.USUARIO, usuarioId.toString(),
-                    "Remanente cancelado por el usuario después de la confirmación del broker.")
-                : estados.cancelarOrdenEnviada(ordenId, ActorOrden.USUARIO, usuarioId.toString(),
-                    "Orden cancelada por el usuario después de la confirmación del broker.");
-            eventos.cancelada(cancelada, "USUARIO", ejecutada, ahora);
-            saga.paso(ordenId, "TERMINADA", ahora);
-            return cancelada;
-        });
+        return resultado;
+    }
+
+    /** Rechaza la cancelación si el broker informa que la orden está completamente ejecutada. */
+    private void validarNoEjecutadaEnBroker(String estado, String mensaje) {
+        if ("filled".equalsIgnoreCase(estado)) {
+            throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE, mensaje);
+        }
+    }
+
+    /** Persiste la cancelación únicamente después de recibir la confirmación del broker. */
+    private Orden registrarCancelacionConfirmada(UUID usuarioId, UUID ordenId,
+            Ms05Ordenes.EstadoExterno estadoCancelacion) {
+        return transaccion.execute(contexto ->
+            aplicarCancelacionConfirmada(usuarioId, ordenId, estadoCancelacion));
+    }
+
+    /** Revalida el estado con bloqueo y registra la cancelación y su evento. */
+    private Orden aplicarCancelacionConfirmada(UUID usuarioId, UUID ordenId,
+            Ms05Ordenes.EstadoExterno estadoCancelacion) {
+        Instant ahora = reloj.instant();
+        Orden actual = ordenes.findLockedByUsuarioIdAndId(usuarioId, ordenId)
+            .orElseThrow(() -> new OrdenNoEncontradaException(ordenId));
+
+        if (actual.getEstado() == EstadoOrden.EJECUTADA) {
+            throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
+                "La orden fue ejecutada completamente y ya no puede cancelarse");
+        }
+        if (actual.getEstado() == EstadoOrden.CANCELADA) {
+            return actual;
+        }
+        if (actual.getEstado() != EstadoOrden.ENVIADA && actual.getEstado() != EstadoOrden.EN_EJECUCION) {
+            throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
+                "La orden cambió de estado y ya no puede cancelarse");
+        }
+
+        BigDecimal ejecutada = saga.ejecutado(ordenId).cantidad()
+            .max(estadoCancelacion.cantidadEjecutada());
+
+        Orden cancelada = cancelarSegunEjecucion(actual, ordenId, usuarioId, ejecutada);
+        eventos.cancelada(cancelada, "USUARIO", ejecutada, ahora);
+        saga.paso(ordenId, "TERMINADA", ahora);
+        return cancelada;
+    }
+
+    /** Conserva las ejecuciones y cancela la orden completa o únicamente su remanente. */
+    private Orden cancelarSegunEjecucion(Orden actual, UUID ordenId, UUID usuarioId, BigDecimal ejecutada) {
+        boolean tieneEjecucion = actual.getEstado() == EstadoOrden.EN_EJECUCION
+            || ejecutada.signum() > 0;
+
+        if (tieneEjecucion) {
+            return estados.cancelarRemanente(ordenId, ActorOrden.USUARIO, usuarioId.toString(),
+                "Remanente cancelado por el usuario después de la confirmación del broker.");
+        }
+
+        return estados.cancelarOrdenEnviada(ordenId, ActorOrden.USUARIO, usuarioId.toString(),
+            "Orden cancelada por el usuario después de la confirmación del broker.");
     }
 
     private Orden cancelarPendiente(UUID usuarioId, UUID ordenId) {
