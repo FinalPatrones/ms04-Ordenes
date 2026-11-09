@@ -6,6 +6,7 @@ import co.edu.udistrital.accionesud.ordenes.dominio.Orden;
 import co.edu.udistrital.accionesud.ordenes.eventos.EventoRecibido;
 import co.edu.udistrital.accionesud.ordenes.repositorio.OrdenRepositorio;
 import co.edu.udistrital.accionesud.ordenes.repositorio.SagaRepositorio;
+import co.edu.udistrital.accionesud.ordenes.eventos.EventosOrden;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -36,12 +37,18 @@ public class EjecucionesServicio {
     private final SagaRepositorio saga;
     private final OrdenEstadoServicio estados;
     private final Clock reloj;
+    private final EventosOrden eventos;
 
-    public EjecucionesServicio(OrdenRepositorio ordenes, SagaRepositorio saga, OrdenEstadoServicio estados,
-            Clock reloj) {
+    public EjecucionesServicio(
+        OrdenRepositorio ordenes,
+        SagaRepositorio saga,
+        OrdenEstadoServicio estados,
+        EventosOrden eventos,
+        Clock reloj) {
         this.ordenes = ordenes;
         this.saga = saga;
         this.estados = estados;
+        this.eventos = eventos;
         this.reloj = reloj;
     }
 
@@ -51,6 +58,44 @@ public class EjecucionesServicio {
         REPETIDO,
         IGNORADO
     }
+
+    private Resultado cancelacionBrokerConfirmada(EventoRecibido e, Instant ahora) {
+        Orden orden = ordenes.findLockedById(e.uuid("ordenId")).orElse(null);
+
+        if (orden == null || orden.getEstado().esFinal()) {
+            return Resultado.IGNORADO;
+        }
+
+        if (orden.getEstado() != EstadoOrden.ENVIADA
+                && orden.getEstado() != EstadoOrden.EN_EJECUCION) {
+            return Resultado.IGNORADO;
+        }
+
+        BigDecimal ejecutada = e.decimal("cantidadEjecutada");
+
+        boolean remanente = ejecutada.signum() > 0
+                || orden.getEstado() == EstadoOrden.EN_EJECUCION;
+
+        Orden cancelada = remanente
+                ? estados.cancelarRemanente(
+                        orden.getId(),
+                        ActorOrden.MS05,
+                        MS05,
+                        "El broker confirmó la cancelación del remanente."
+                )
+                : estados.cancelarOrdenEnviada(
+                        orden.getId(),
+                        ActorOrden.MS05,
+                        MS05,
+                        "El broker confirmó la cancelación de la orden."
+                );
+
+        eventos.cancelada(cancelada, "USUARIO", ejecutada, ahora);
+        saga.paso(orden.getId(), "TERMINADA", ahora);
+
+        return Resultado.APLICADO;
+    }
+
 
     @Transactional
     public Resultado procesar(EventoRecibido evento) {
@@ -62,6 +107,7 @@ public class EjecucionesServicio {
             case "OrdenEjecucionParcial" -> ejecucion(evento, false, ahora);
             case "OrdenEjecutada" -> ejecucion(evento, true, ahora);
             case "OrdenRechazada" -> rechazo(evento, ahora);
+            case "CancelacionBrokerConfirmada" -> cancelacionBrokerConfirmada(evento, ahora);
             case "MercadoAbierto" -> {
                 LOG.info("MercadoAbierto {}: {} órdenes en cola liberadas", evento.texto("mercadoCodigo"),
                     saga.adelantar(evento.texto("mercadoCodigo"), ahora));
@@ -71,9 +117,22 @@ public class EjecucionesServicio {
         };
     }
 
+    
+
+
     private Resultado ejecucion(EventoRecibido e, boolean ultima, Instant ahora) {
         Orden orden = ordenes.findById(e.uuid("ordenId")).orElse(null);
-        if (orden == null || orden.getEstado().esFinal()) {
+        if (orden == null) {
+            return Resultado.IGNORADO;
+        }
+        if (orden.getEstado() == EstadoOrden.CANCELADA) {
+            BigDecimal cantidadTardia = e.decimal("cantidadEjecutada");
+            BigDecimal precioTardio = e.decimal("precioEjecucion");
+            saga.registrarEjecucion(orden.getId(), e.eventId(), e.textoOpcional("ejecucionId"), cantidadTardia,
+                precioTardio, instante(e.textoOpcional("ejecutadaEn"), ahora));
+            return Resultado.APLICADO;
+        }
+        if (orden.getEstado().esFinal()) {
             return Resultado.IGNORADO;
         }
         BigDecimal cantidad = e.decimal("cantidadEjecutada");
@@ -94,6 +153,7 @@ public class EjecucionesServicio {
         }
         return Resultado.APLICADO;
     }
+
 
     private Resultado rechazo(EventoRecibido e, Instant ahora) {
         Orden orden = ordenes.findById(e.uuid("ordenId")).orElse(null);

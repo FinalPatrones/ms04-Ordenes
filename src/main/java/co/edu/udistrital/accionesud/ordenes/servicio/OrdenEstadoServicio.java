@@ -64,6 +64,12 @@ public class OrdenEstadoServicio {
     }
 
     @Transactional
+    public Orden cancelarOrdenEnviada(UUID ordenId, ActorOrden actor, String actorId, String motivo) {
+        return cambiarEstadoInterno(ordenId, EstadoOrden.CANCELADA, actor, actorId, motivo,
+            ContextoTransicionOrden.cancelacionDeOrdenEnviada());
+    }
+
+    @Transactional
     public Orden cancelarRemanente(UUID ordenId, ActorOrden actor, String actorId, String motivo) {
         return cambiarEstadoInterno(ordenId, EstadoOrden.CANCELADA, actor, actorId, motivo,
             ContextoTransicionOrden.cancelacionDeRemanente());

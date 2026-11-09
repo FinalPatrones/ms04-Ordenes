@@ -171,7 +171,7 @@ public class Orden {
             throw new TransicionInvalidaException(
                 "No se puede cancelar una orden ENVIADA sin verificar el estado del broker");
         }
-        if (contexto.brokerAcepto()) {
+        if (contexto.brokerAcepto() && !contexto.cancelacionSinEjecuciones()) {
             throw new TransicionInvalidaException(
                 "No se puede cancelar una orden ENVIADA después de la aceptación del broker");
         }

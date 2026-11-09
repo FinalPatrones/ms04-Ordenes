@@ -64,6 +64,17 @@ public class ClientesHttp {
     }
 
     @Bean
+    Ms05Ordenes ordenesBroker(RestClient.Builder constructor, JsonMapper json,
+            @Value("${ms04.ms05.url:http://ms05:8000}") String url,
+            @Value("${ms04.ms05.token-interno:}") String tokenInterno,
+            @Value("${ms04.clientes.timeout:4s}") Duration timeout) {
+        // ms05 exige X-Internal-Token en /interno/*; sin él respondería 401.
+        RestClient.Builder base = tokenInterno.isBlank() ? constructor
+            : constructor.clone().defaultHeader("X-Internal-Token", tokenInterno);
+        return new Ms05Ordenes(cliente(base, url, timeout), json);
+    }
+
+    @Bean
     Fondos fondos(RestClient.Builder constructor, JsonMapper json,
             @Value("${ms04.ms06.url:http://ms06:8080}") String url,
             @Value("${ms04.clientes.timeout:4s}") Duration timeout) {
