@@ -68,7 +68,8 @@ public class OrdenServicio {
     private final int intentosMaximos;
 
     public OrdenServicio(OrdenRepositorio ordenes, SagaRepositorio saga, OrdenEstadoServicio estados,
-            PrevisualizacionServicio previsualizacion, Fondos fondos, Ms05Ordenes ms05, PlazoEncolado plazo, EventosOrden eventos,
+            PrevisualizacionServicio previsualizacion, Fondos fondos, Ms05Ordenes ms05, PlazoEncolado plazo,
+            EventosOrden eventos,
             PlatformTransactionManager transacciones, Clock reloj,
             @Value("${ms04.saga.intentos:5}") int intentosMaximos) {
         this.ordenes = ordenes;
@@ -263,7 +264,7 @@ public class OrdenServicio {
             return cancelarPendiente(usuarioId, ordenId);
         }
         if (orden.getEstado() == EstadoOrden.CANCELADA) {
-        return orden;
+            return orden; // reintento: ya está cancelada, no se repite nada
         }
         if (orden.getEstado() == EstadoOrden.EJECUTADA) {
             throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
@@ -276,7 +277,7 @@ public class OrdenServicio {
 
         Ms05Ordenes.EstadoExterno estadoPrevio = ms05.estado(ordenId);
         if (estadoPrevio.pendiente()) {
-            return orden;
+            return orden; // el controlador responde 202: la solicitud sigue en curso
         }
         if ("filled".equalsIgnoreCase(estadoPrevio.estado())) {
             throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
@@ -292,11 +293,11 @@ public class OrdenServicio {
             estadoCancelacion = ms05.cancelar(ordenId);
         }
         if (estadoCancelacion.pendiente()) {
-            return orden;
+            return orden; // 202: el broker aún no confirma; la orden conserva su estado
         }
         if ("filled".equalsIgnoreCase(estadoCancelacion.estado())) {
-        throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
-            "La orden se ejecutó completamente antes de poder cancelarse");
+            throw new RechazoOrdenException(RechazoOrdenException.NO_CANCELABLE,
+                "La orden se ejecutó completamente antes de poder cancelarse");
         }
         if (!estadoCancelacion.confirmado()) {
             throw new ServicioNoDisponibleException("ms05 no confirmó la cancelación", null);

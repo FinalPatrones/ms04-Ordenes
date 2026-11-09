@@ -2,7 +2,6 @@ package co.edu.udistrital.accionesud.ordenes.clientes;
 
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.util.UUID;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;

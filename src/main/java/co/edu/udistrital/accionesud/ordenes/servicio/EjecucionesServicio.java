@@ -45,11 +45,11 @@ public class EjecucionesServicio {
         OrdenEstadoServicio estados,
         EventosOrden eventos,
         Clock reloj) {
-    this.ordenes = ordenes;
-    this.saga = saga;
-    this.estados = estados;
-    this.eventos = eventos;
-    this.reloj = reloj;
+        this.ordenes = ordenes;
+        this.saga = saga;
+        this.estados = estados;
+        this.eventos = eventos;
+        this.reloj = reloj;
     }
 
     /** Resultado para el log. */
@@ -93,7 +93,7 @@ public class EjecucionesServicio {
         eventos.cancelada(cancelada, "USUARIO", ejecutada, ahora);
         saga.paso(orden.getId(), "TERMINADA", ahora);
 
-    return Resultado.APLICADO;
+        return Resultado.APLICADO;
     }
 
 
