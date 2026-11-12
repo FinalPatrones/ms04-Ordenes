@@ -82,21 +82,59 @@ class MatrizTransicionesTest {
     }
 
     /** Una orden llevada al estado pedido por un camino válido de la tabla. */
+   
+/** Una orden llevada al estado pedido por un camino válido de la tabla. */
     private static Orden enEstado(EstadoOrden objetivo) {
-        Orden o = Orden.crear(new DatosOrden(UUID.randomUUID(), "AAPL", "NASDAQ", LadoOrden.COMPRA, TipoOrden.MARKET,
-            Vigencia.DIA, BigDecimal.ONE, null, BigDecimal.TEN, BigDecimal.ONE, null), AHORA);
+        Orden o = Orden.crear(
+            new DatosOrden(
+                UUID.randomUUID(),
+                "AAPL",
+                "NASDAQ",
+                LadoOrden.COMPRA,
+                TipoOrden.MARKET,
+                Vigencia.DIA,
+                BigDecimal.ONE,
+                null,
+                null,
+                BigDecimal.TEN,
+                BigDecimal.ONE,
+                null
+            ),
+            AHORA
+        );
+
         EstadoOrden[] camino = switch (objetivo) {
             case PENDIENTE -> new EstadoOrden[] {};
-            case FIRMADA_COMISIONISTA -> new EstadoOrden[] {EstadoOrden.FIRMADA_COMISIONISTA};
-            case ENVIADA -> new EstadoOrden[] {EstadoOrden.ENVIADA};
-            case EN_EJECUCION -> new EstadoOrden[] {EstadoOrden.ENVIADA, EstadoOrden.EN_EJECUCION};
-            case EN_REVISION -> new EstadoOrden[] {EstadoOrden.EN_REVISION};
-            case DETENIDA -> new EstadoOrden[] {EstadoOrden.DETENIDA};
+            case FIRMADA_COMISIONISTA -> new EstadoOrden[] {
+                EstadoOrden.FIRMADA_COMISIONISTA
+            };
+            case ENVIADA -> new EstadoOrden[] {
+                EstadoOrden.ENVIADA
+            };
+            case EN_EJECUCION -> new EstadoOrden[] {
+                EstadoOrden.ENVIADA,
+                EstadoOrden.EN_EJECUCION
+            };
+            case EN_REVISION -> new EstadoOrden[] {
+                EstadoOrden.EN_REVISION
+            };
+            case DETENIDA -> new EstadoOrden[] {
+                EstadoOrden.DETENIDA
+            };
             default -> throw new IllegalArgumentException(objetivo.name());
         };
+
         for (EstadoOrden paso : camino) {
-            o.cambiarEstado(paso, ActorOrden.SISTEMA, "ms04", "preparar", AHORA);
+            o.cambiarEstado(
+                paso,
+                ActorOrden.SISTEMA,
+                "ms04",
+                "preparar",
+                AHORA
+            );
         }
+
         return o;
     }
 }
+

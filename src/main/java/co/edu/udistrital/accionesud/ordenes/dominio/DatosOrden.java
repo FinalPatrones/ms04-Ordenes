@@ -8,6 +8,7 @@ import java.util.UUID;
  * ({@code montoEstimado}, {@code comisionEstimada}).
  */
 public record DatosOrden(UUID usuarioId, String ticker, String mercadoCodigo, LadoOrden lado, TipoOrden tipo,
-        Vigencia vigencia, BigDecimal cantidad, BigDecimal precioLimite, BigDecimal montoEstimado,
+        Vigencia vigencia, BigDecimal cantidad, BigDecimal precioLimite, BigDecimal precioStop,
+        BigDecimal montoEstimado,
         BigDecimal comisionEstimada, String claveIdempotencia) {
 }

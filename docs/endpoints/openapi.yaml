@@ -50,7 +50,7 @@ paths:
               $ref: '#/components/schemas/PrevisualizacionRequest'
             example:
               ticker: AAPL
-              tipoOrden: LIMITE
+              tipo: LIMITE
               lado: COMPRA
               cantidad: 10
               precioLimite: 185.50
@@ -65,7 +65,7 @@ paths:
               example:
                 valida: true
                 ticker: AAPL
-                tipoOrden: LIMITE
+                tipo: LIMITE
                 lado: COMPRA
                 cantidad: 10
                 precioReferencia: 185.42
@@ -125,7 +125,7 @@ paths:
               $ref: '#/components/schemas/CrearOrdenRequest'
             example:
               ticker: AAPL
-              tipoOrden: LIMITE
+              tipo: LIMITE
               lado: COMPRA
               cantidad: 10
               precioLimite: 185.50
@@ -149,7 +149,7 @@ paths:
                 id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
                 usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
                 ticker: AAPL
-                tipoOrden: LIMITE
+                tipo: LIMITE
                 lado: COMPRA
                 cantidad: 10
                 precioReferencia: 185.42
@@ -241,7 +241,7 @@ paths:
                   - id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
                     usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
                     ticker: AAPL
-                    tipoOrden: LIMITE
+                    tipo: LIMITE
                     lado: COMPRA
                     cantidad: 10
                     precioReferencia: 185.42
@@ -294,7 +294,7 @@ paths:
                   - id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
                     usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
                     ticker: AAPL
-                    tipoOrden: LIMITE
+                    tipo: LIMITE
                     lado: COMPRA
                     cantidad: 10
                     precioReferencia: 185.42
@@ -341,7 +341,7 @@ paths:
                 id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
                 usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
                 ticker: AAPL
-                tipoOrden: LIMITE
+                tipo: LIMITE
                 lado: COMPRA
                 cantidad: 10
                 precioReferencia: 185.42
@@ -449,7 +449,7 @@ paths:
                 id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
                 usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
                 ticker: AAPL
-                tipoOrden: LIMITE
+                tipo: LIMITE
                 lado: COMPRA
                 cantidad: 500
                 precioReferencia: 185.42
@@ -511,7 +511,7 @@ paths:
                 id: 3f1c2a9e-7b4d-4c1a-9e2f-8a6b5d4c3e21
                 usuarioId: 8d2f4a10-1c3b-4e5f-9a7b-6c8d9e0f1a2b
                 ticker: AAPL
-                tipoOrden: LIMITE
+                tipo: LIMITE
                 lado: COMPRA
                 cantidad: 10
                 precioReferencia: 185.42
@@ -605,7 +605,7 @@ components:
     TipoOrden:
       type: string
       description: Tipo de orden soportado.
-      enum: [MERCADO, LIMITE, STOP_LOSS, TAKE_PROFIT]
+      enum: [MARKET, LIMIT, STOP_LOSS, TAKE_PROFIT]
       example: LIMITE
     LadoOrden:
       type: string
@@ -642,7 +642,7 @@ components:
           minLength: 1
           maxLength: 10
           example: AAPL
-        tipoOrden:
+        tipo:
           $ref: '#/components/schemas/TipoOrden'
         lado:
           $ref: '#/components/schemas/LadoOrden'
@@ -655,14 +655,14 @@ components:
           format: double
           minimum: 0.01
           nullable: true
-          description: Obligatorio cuando `tipoOrden` es `LIMITE`.
+          description: Obligatorio cuando `tipo` es `LIMIT` o `TAKE_PROFIT`.
           example: 185.50
         precioStop:
           type: number
           format: double
           minimum: 0.01
           nullable: true
-          description: Obligatorio cuando `tipoOrden` es `STOP_LOSS` o `TAKE_PROFIT`.
+          description: Obligatorio para `STOP_LOSS`; no se utiliza en `TAKE_PROFIT`, que usa `precioLimite`.
           example: null
         vigencia:
           $ref: '#/components/schemas/Vigencia'
@@ -675,7 +675,7 @@ components:
           minLength: 1
           maxLength: 10
           example: AAPL
-        tipoOrden:
+        tipo:
           $ref: '#/components/schemas/TipoOrden'
         lado:
           $ref: '#/components/schemas/LadoOrden'
@@ -688,14 +688,14 @@ components:
           format: double
           minimum: 0.01
           nullable: true
-          description: Obligatorio cuando `tipoOrden` es `LIMITE`.
+          description: Obligatorio cuando `tipo` es `LIMIT` o `TAKE_PROFIT`.
           example: 185.50
         precioStop:
           type: number
           format: double
           minimum: 0.01
           nullable: true
-          description: Obligatorio cuando `tipoOrden` es `STOP_LOSS` o `TAKE_PROFIT`.
+          description: Obligatorio para `STOP_LOSS`; no se utiliza en `TAKE_PROFIT`, que usa `precioLimite`.
           example: null
         vigencia:
           $ref: '#/components/schemas/Vigencia'
@@ -749,7 +749,7 @@ components:
         ticker:
           type: string
           example: AAPL
-        tipoOrden:
+        tipo:
           $ref: '#/components/schemas/TipoOrden'
         lado:
           $ref: '#/components/schemas/LadoOrden'
@@ -854,7 +854,7 @@ components:
         ticker:
           type: string
           example: AAPL
-        tipoOrden:
+        tipo:
           $ref: '#/components/schemas/TipoOrden'
         lado:
           $ref: '#/components/schemas/LadoOrden'

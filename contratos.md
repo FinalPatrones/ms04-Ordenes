@@ -13,7 +13,7 @@
 |---|---|---|---|
 | POST | `/ordenes/previsualizar` | JWT | Calcula total, comisión y validaciones sin crear la orden. |
 | POST | `/ordenes` | JWT | Crea la orden y aparta en ms06 el saldo (compra) o las acciones (venta), también si queda en cola. Si el mercado está cerrado exige la confirmación de encolado; la orden en cola vence a medianoche tras 2 días hábiles (`expiraEn`). |
-| GET | `/ordenes/capacidad?ticker=&tipo=MARKET\|LIMIT&precioLimite=` | JWT | Cuánto puede comprar (acciones enteras con el saldo disponible, comisión vigente y margen del 2 % a mercado) y vender (acciones libres). Implementado el 8-nov. |
+| GET | `/ordenes/capacidad?ticker=&tipo=MARKET\|LIMIT\|STOP_LOSS\|TAKE_PROFIT&precioLimite=` | JWT | Cuánto puede comprar o vender; admite MARKET, LIMIT, STOP_LOSS y TAKE_PROFIT. Las condiciones del precio de activación se validan al previsualizar. |
 | GET | `/ordenes` | JWT | Historial con filtros (estado, ticker, fechas). |
 | GET | `/ordenes/pendientes` | JWT | Órdenes pendientes y encoladas (con `liberarEn` y `expiraEn`). |
 | GET | `/ordenes/{id}` | JWT | Detalle de la orden y su ejecución. |
@@ -71,3 +71,7 @@ orden; solo en transiciones posteriores.
 | `HorarioMercadoCambiado` | ms02 | Pasa las órdenes afectadas a En Revisión. |
 | `OrdenFirmada` | ms12 | Registra la firma del comisionista y continúa el flujo. |
 | `UsuarioEstadoCambiado` | ms01 | Bloquea nuevas órdenes de usuarios restringidos. |
+
+### Tipos condicionales
+
+`STOP_LOSS` utiliza `precioStop` y solo admite ventas. `TAKE_PROFIT` utiliza `precioLimite` y solo admite ventas. Alpaca no tiene un tipo independiente `take_profit`; ms05 deberá representarlo como una orden límite o mediante una estructura bracket/OCO/OTO según el flujo de ejecución.

@@ -32,7 +32,7 @@ public class EventosOrden {
         datos.put("vigencia", o.getVigencia().name());
         datos.put("expiraEn", null);
         datos.put("precioLimite", texto(o.getPrecioLimite()));
-        datos.put("precioStop", null);
+        datos.put("precioStop", texto(o.getPrecioStop()));
         datos.put("montoEstimado", texto(o.getMontoEstimado()));
         datos.put("comisionEstimada", texto(o.getComisionEstimada()));
         datos.put("encolada", encolada);
@@ -45,7 +45,7 @@ public class EventosOrden {
         datos.put("vigencia", o.getVigencia().name());
         datos.put("expiraEn", null);
         datos.put("precioLimite", texto(o.getPrecioLimite()));
-        datos.put("precioStop", null);
+        datos.put("precioStop", texto(o.getPrecioStop()));
         datos.put("reservaId", o.getReservaId().toString());
         datos.put("clientOrderId", o.getId().toString());
         outbox.save(fabrica.nuevo(ORDEN_LISTA, "Orden", o.getId(), datos, ahora));

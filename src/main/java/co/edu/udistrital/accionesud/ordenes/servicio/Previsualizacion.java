@@ -13,7 +13,8 @@ import java.util.List;
  */
 public record Previsualizacion(String ticker, String empresa, String mercadoCodigo, LadoOrden lado,
         TipoOrden tipo, BigDecimal cantidad, BigDecimal precioReferencia, BigDecimal precioLimite,
-        BigDecimal valorEstimado, BigDecimal porcentajeComision, BigDecimal comision, BigDecimal totalEstimado,
+        BigDecimal precioStop, BigDecimal valorEstimado, BigDecimal porcentajeComision,
+        BigDecimal comision, BigDecimal totalEstimado,
         BigDecimal montoAReservar, boolean suficiente, BigDecimal disponible, boolean mercadoAbierto,
         Instant proximaApertura, boolean requiereConfirmarEncolado, List<String> avisos) {
 }

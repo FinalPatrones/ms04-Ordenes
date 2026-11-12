@@ -72,13 +72,15 @@ public class PrevisualizacionServicio {
     }
 
     private static void validarTipo(TipoOrden tipo, BigDecimal precioLimite) {
-        if (tipo != TipoOrden.MARKET && tipo != TipoOrden.LIMIT) {
+        if (tipo != TipoOrden.MARKET && tipo != TipoOrden.LIMIT
+                && tipo != TipoOrden.STOP_LOSS && tipo != TipoOrden.TAKE_PROFIT) {
             throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
-                "Por ahora solo se operan órdenes MARKET y LIMIT");
+                "Tipo de orden no soportado");
         }
-        if (tipo == TipoOrden.LIMIT && (precioLimite == null || precioLimite.signum() <= 0)) {
+        if ((tipo == TipoOrden.LIMIT || tipo == TipoOrden.TAKE_PROFIT)
+                && (precioLimite == null || precioLimite.signum() <= 0)) {
             throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
-                "Una orden LIMIT necesita el precio límite");
+                "Una orden " + tipo + " necesita el precio límite");
         }
     }
 
@@ -116,10 +118,12 @@ public class PrevisualizacionServicio {
                 "La acción " + ticker + " no está disponible para operar"));
         EstadoMercado estado = mercados.estado(accion.mercadoCodigo());
         BigDecimal referencia = cotizaciones.ultimoPrecio(ticker).orElse(null);
-        BigDecimal precio = s.tipo() == TipoOrden.LIMIT ? s.precioLimite() : referencia;
+        BigDecimal precio = s.tipo() == TipoOrden.LIMIT || s.tipo() == TipoOrden.TAKE_PROFIT
+            ? s.precioLimite() : s.tipo() == TipoOrden.STOP_LOSS ? s.precioStop() : referencia;
         if (precio == null) {
             throw new ServicioNoDisponibleException("No hay cotización de " + ticker + " para estimar la orden", null);
         }
+        validarPrecioActivacion(s, referencia);
 
         BigDecimal valor = dinero(precio.multiply(s.cantidad()));
         Comision comision = fondos.comision(accion.mercadoCodigo(), valor);
@@ -129,7 +133,8 @@ public class PrevisualizacionServicio {
         Validacion validacion = fondos.validar(usuarioId, s.lado(), ticker, s.cantidad(), reserva);
 
         return new Previsualizacion(ticker, accion.empresa(), accion.mercadoCodigo(), s.lado(), s.tipo(),
-            s.cantidad(), referencia, s.precioLimite(), valor, comision.porcentaje(), comision.total(), total,
+            s.cantidad(), referencia, s.precioLimite(), s.precioStop(), valor,
+            comision.porcentaje(), comision.total(), total,
             reserva, validacion.suficiente(), validacion.disponible(), estado.abierto(), estado.proximaApertura(),
             !estado.abierto(), avisos(s, accion, estado, validacion));
     }
@@ -142,6 +147,15 @@ public class PrevisualizacionServicio {
                 ? " Se reserva un " + margenMercado.movePointRight(2).stripTrailingZeros().toPlainString()
                     + " % adicional que se devuelve al ejecutarse." : ""));
         }
+        if (s.tipo() == TipoOrden.STOP_LOSS) {
+            avisos.add("Stop Loss: el broker la activa cuando el precio baje hasta USD "
+                + s.precioStop().toPlainString() + " y vende a mercado; el precio final puede ser menor.");
+        }
+        if (s.tipo() == TipoOrden.TAKE_PROFIT) {
+            avisos.add("Take Profit: el broker la ejecuta cuando el precio llegue a USD "
+                + s.precioLimite().toPlainString() + " o más.");
+        }
+
         if (!estado.abierto()) {
             avisos.add("El mercado " + accion.mercadoCodigo() + " está cerrado: si la confirma, la orden queda en "
                 + "cola hasta la próxima apertura con " + (compra ? "el saldo" : "las acciones")
@@ -177,13 +191,54 @@ public class PrevisualizacionServicio {
     }
 
     private static void validar(SolicitudOrden s) {
-        if (s.tipo() != TipoOrden.MARKET && s.tipo() != TipoOrden.LIMIT) {
+        if (s.tipo() != TipoOrden.MARKET && s.tipo() != TipoOrden.LIMIT
+                && s.tipo() != TipoOrden.STOP_LOSS && s.tipo() != TipoOrden.TAKE_PROFIT) {
             throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
-                "Por ahora solo se operan órdenes MARKET y LIMIT");
+                "Tipo de orden no soportado");
         }
         if (s.tipo() == TipoOrden.LIMIT && s.precioLimite() == null) {
             throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
                 "Una orden LIMIT necesita el precio límite");
+        }
+        if (s.tipo() == TipoOrden.TAKE_PROFIT && s.precioLimite() == null) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "Una orden TAKE_PROFIT necesita el precio límite");
+        }
+        boolean condicional = s.tipo() == TipoOrden.STOP_LOSS || s.tipo() == TipoOrden.TAKE_PROFIT;
+        if (condicional && s.lado() != LadoOrden.VENTA) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "Las órdenes condicionales solo pueden ser de venta");
+        }
+        if (s.tipo() == TipoOrden.STOP_LOSS
+                && (s.precioStop() == null || s.precioStop().signum() <= 0)) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "El Stop Loss necesita el precio de activación (precioStop)");
+        }
+        if (s.tipo() != TipoOrden.STOP_LOSS && s.precioStop() != null) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "El precio de activación solo aplica a órdenes condicionales");
+        }
+        if (s.tipo() != TipoOrden.LIMIT && s.tipo() != TipoOrden.TAKE_PROFIT && s.precioLimite() != null) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "El precio límite solo aplica a órdenes LIMIT");
+        }
+    }
+
+    private static void validarPrecioActivacion(SolicitudOrden s, BigDecimal referencia) {
+        if (s.tipo() != TipoOrden.STOP_LOSS && s.tipo() != TipoOrden.TAKE_PROFIT) {
+            return;
+        }
+        if (referencia == null) {
+            throw new ServicioNoDisponibleException(
+                "No hay cotización para validar el precio de activación", null);
+        }
+        if (s.tipo() == TipoOrden.STOP_LOSS && s.precioStop().compareTo(referencia) >= 0) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "El Stop Loss debe quedar por debajo del precio actual (USD " + referencia + ").");
+        }
+        if (s.tipo() == TipoOrden.TAKE_PROFIT && s.precioLimite().compareTo(referencia) <= 0) {
+            throw new RechazoOrdenException(RechazoOrdenException.DATOS_INVALIDOS,
+                "El Take Profit debe quedar por encima del precio actual (USD " + referencia + ").");
         }
     }
 

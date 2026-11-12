@@ -67,6 +67,9 @@ public class Orden {
     @Column(name = "precio_limite", precision = 18, scale = 4)
     private BigDecimal precioLimite;
 
+    @Column(name = "precio_stop", precision = 18, scale = 4)
+    private BigDecimal precioStop;
+
     @Column(name = "clave_idempotencia", length = 80)
     private String claveIdempotencia;
 
@@ -115,6 +118,7 @@ public class Orden {
         orden.vigencia = Objects.requireNonNull(datos.vigencia(), "vigencia");
         orden.cantidad = Objects.requireNonNull(datos.cantidad(), "cantidad");
         orden.precioLimite = datos.precioLimite();
+        orden.precioStop = datos.precioStop();
         orden.montoEstimado = datos.montoEstimado();
         orden.comisionEstimada = datos.comisionEstimada();
         orden.claveIdempotencia = datos.claveIdempotencia();
@@ -253,6 +257,10 @@ public class Orden {
 
     public BigDecimal getPrecioLimite() {
         return precioLimite;
+    }
+
+    public BigDecimal getPrecioStop() {
+        return precioStop;
     }
 
     public String getClaveIdempotencia() {
