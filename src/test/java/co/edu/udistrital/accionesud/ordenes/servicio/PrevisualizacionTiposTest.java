@@ -14,7 +14,6 @@ import co.edu.udistrital.accionesud.ordenes.clientes.Mercados.EstadoMercado;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
 import co.edu.udistrital.accionesud.ordenes.dominio.TipoOrden;
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,7 +21,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
