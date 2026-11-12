@@ -1,6 +1,8 @@
 package co.edu.udistrital.accionesud.ordenes.config;
 
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.jdbc.DataSourceBuilder;
@@ -16,6 +18,8 @@ import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 @Configuration
 public class Db02DataSourceConfig {
 
+    private static final Logger LOG = LoggerFactory.getLogger(Db02DataSourceConfig.class);
+
     @Bean
     @ConfigurationProperties("spring.datasource")
     DataSourceProperties db01DataSourceProperties() {
@@ -29,10 +33,16 @@ public class Db02DataSourceConfig {
         return propiedades.initializeDataSourceBuilder().build();
     }
 
+    /**
+     * Réplica db02. Mientras no exista en la VPS (inf05, pendiente), sin
+     * DB02_JDBC_DATABASE_URL las lecturas de historial van al primario db01.
+     */
     @Bean
-    DataSource db02DataSource(Db02Properties propiedades) {
+    DataSource db02DataSource(Db02Properties propiedades,
+            @Qualifier("db01DataSource") DataSource db01DataSource) {
         if (propiedades.url() == null || propiedades.url().isBlank()) {
-            throw new IllegalStateException("DB02_JDBC_DATABASE_URL es obligatorio para las lecturas de historial");
+            LOG.warn("DB02_JDBC_DATABASE_URL vacío: el historial se lee del primario db01");
+            return db01DataSource;
         }
         return DataSourceBuilder.create()
             .url(propiedades.url())
