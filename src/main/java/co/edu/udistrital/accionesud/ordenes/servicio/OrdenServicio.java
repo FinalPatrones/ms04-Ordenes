@@ -123,7 +123,8 @@ public class OrdenServicio {
             Instant expiraEn) {
         Instant ahora = reloj.instant();
         Orden nueva = Orden.crear(new DatosOrden(usuarioId, p.ticker(), p.mercadoCodigo(),
-            s.lado(), s.tipo(), Vigencia.DIA, s.cantidad(), s.precioLimite(), p.totalEstimado(), p.comision(),
+            s.lado(), s.tipo(), Vigencia.DIA, s.cantidad(), s.precioLimite(), s.precioStop(),
+            p.totalEstimado(), p.comision(),
             clave), ahora);
         if (expiraEn != null) {
             nueva.fijarVencimiento(expiraEn);

@@ -429,6 +429,8 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         mvc.perform(como(get("/ordenes/capacidad").param("ticker", "AAPL").param("tipo", "LIMIT")))
             .andExpect(status().isUnprocessableContent());
         mvc.perform(como(get("/ordenes/capacidad").param("ticker", "AAPL").param("tipo", "STOP_LOSS")))
+            .andExpect(status().isOk());
+        mvc.perform(como(get("/ordenes/capacidad").param("ticker", "AAPL").param("tipo", "TAKE_PROFIT")))
             .andExpect(status().isUnprocessableContent());
         when(mercados.accion("ZZZZ")).thenReturn(Optional.empty());
         mvc.perform(como(get("/ordenes/capacidad").param("ticker", "ZZZZ")))
@@ -614,6 +616,17 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         mvc.perform(como(get("/ordenes/" + orden))).andExpect(status().isNotFound());
         mvc.perform(como(get("/ordenes/" + orden + "/estados"))).andExpect(status().isNotFound());
         mvc.perform(como(get("/ordenes/pendientes"))).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void creaStopLossYPublicaSuPrecioStop() throws Exception {
+        String orden = crear("{\"ticker\":\"AAPL\",\"lado\":\"VENTA\",\"tipo\":\"STOP_LOSS\","
+            + "\"cantidad\":1,\"precioStop\":190}");
+        assertThat(jdbc.sql("SELECT precio_stop FROM orden WHERE id = CAST(:id AS UUID)")
+            .param("id", orden).query(BigDecimal.class).single()).isEqualByComparingTo("190");
+        assertThat(jdbc.sql("SELECT payload::text FROM outbox WHERE agregado_id = CAST(:id AS UUID) "
+            + "AND tipo_evento = 'OrdenLista'").param("id", orden).query(String.class).single())
+            .contains("precioStop").contains("190");
     }
 
     @Test

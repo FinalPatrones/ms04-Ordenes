@@ -108,11 +108,10 @@ public class OrdenControlador {
     }
 
     @Operation(summary = "Cuánto puede comprar y vender de una acción",
-        description = "Acciones enteras que alcanzan con el saldo disponible (ya descuenta lo apartado en otras "
-            + "órdenes, también las de la cola), pagando la comisión vigente y, a mercado, el margen por cambio "
-            + "de precio. maximoVenta son las acciones libres. LIMIT usa el precio límite.")
+        description = "Consulta general de capacidad para MARKET, LIMIT y órdenes condicionales. "
+            + "Las condiciones específicas del precio de activación se validan al previsualizar la orden.")
     @ApiResponse(responseCode = "200", description = "Capacidad de compra y venta")
-    @ApiResponse(responseCode = "422", description = "Acción no disponible, tipo no soportado o LIMIT sin precio")
+    @ApiResponse(responseCode = "422", description = "Acción no disponible o tipo de orden no soportado")
     @ApiResponse(responseCode = "503", description = "ms02, ms03 o ms06 no respondieron")
     @GetMapping("/capacidad")
     public Capacidad capacidad(@Parameter(hidden = true) UsuarioAutenticado usuario,
