@@ -261,7 +261,7 @@ public class OrdenServicio {
         Orden orden = ordenes.findByIdAndUsuarioId(ordenId, usuarioId)
             .orElseThrow(() -> new OrdenNoEncontradaException(ordenId));
 
-        if (orden.getEstado() == EstadoOrden.PENDIENTE) {
+        if (orden.getEstado() == EstadoOrden.PENDIENTE || orden.getEstado() == EstadoOrden.EN_REVISION) {
             return cancelarPendiente(usuarioId, ordenId);
         }
         if (orden.getEstado() == EstadoOrden.CANCELADA) {
