@@ -44,7 +44,8 @@ class PrevisualizacionTiposTest {
         when(cotizaciones.ultimoPrecio("AAPL")).thenReturn(Optional.of(new BigDecimal("228.10")));
         when(fondos.comision(anyString(), any())).thenAnswer(i -> {
             BigDecimal base = i.getArgument(1);
-            return new Fondos.Comision(base, BigDecimal.valueOf(2), base.multiply(new BigDecimal("0.02")));        });
+            return new Fondos.Comision(base, BigDecimal.valueOf(2), base.multiply(new BigDecimal("0.02")));
+        });
         when(fondos.validar(any(), any(), anyString(), any(), any()))
             .thenReturn(new Fondos.Validacion(true, new BigDecimal("10000"), BigDecimal.ZERO));
     }
