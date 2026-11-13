@@ -480,13 +480,42 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
 
+  /ordenes/{id}/reconfirmar:
+    post:
+      tags: [Cancelación]
+      operationId: reconfirmarOrden
+      summary: Reconfirmar una orden EN_REVISION (AUD-171)
+      description: |
+        Cuando ms02 publica `HorarioMercadoCambiado`, las órdenes en cola de ese
+        mercado pasan a `EN_REVISION` (bandeja: `GET /ordenes?estado=EN_REVISION`).
+        Reconfirmar la devuelve a `PENDIENTE` en cola con la próxima apertura del
+        horario nuevo (o la envía en la siguiente vuelta si el mercado está abierto),
+        conservando lo apartado. Para descartarla: `POST /ordenes/{id}/cancelar`.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/OrdenId'
+      responses:
+        '200':
+          description: Orden PENDIENTE de nuevo en cola.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Orden'
+        '404':
+          description: No existe o es de otro usuario.
+        '409':
+          description: La orden no está EN_REVISION (`NO_EN_REVISION`).
+        '503':
+          description: ms02 no respondió; la orden sigue EN_REVISION.
+
   /ordenes/{id}/cancelar:
     post:
       tags: [Cancelación]
       operationId: cancelarOrden
       summary: Cancelar una orden
       description: |
-        Cancela la orden si el mercado aún no la procesó. Antes de cancelar,
+        Cancela la orden si el mercado aún no la procesó (PENDIENTE, en cola o
+        EN_REVISION: devuelve lo apartado). Si ya está en el broker, antes de cancelar,
         ms04 consulta a ms05 el estado externo y solicita la cancelación en el
         broker. Si la ejecución ya ocurrió, responde `409 Conflict`.
       parameters:
