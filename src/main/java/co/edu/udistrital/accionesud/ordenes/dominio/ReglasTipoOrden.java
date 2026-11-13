@@ -65,12 +65,17 @@ public final class ReglasTipoOrden {
     }
 
     private static void validarPrecioLimite(TipoOrden tipo, BigDecimal precioLimite) {
-        boolean requerido = tipo == TipoOrden.LIMIT || tipo == TipoOrden.TAKE_PROFIT;
-        if (requerido && !positivo(precioLimite)) {
-            throw invalida("Una orden " + tipo + " necesita el precio límite");
-        }
-        if (tipo == TipoOrden.STOP_LOSS && precioLimite != null) {
-            throw invalida("Una orden STOP_LOSS no lleva precio límite");
+        switch (tipo) {
+            case LIMIT, TAKE_PROFIT -> {
+                if (!positivo(precioLimite)) {
+                    throw invalida("Una orden " + tipo + " necesita el precio límite");
+                }
+            }
+            default -> {
+                if (precioLimite != null) {
+                    throw invalida("Una orden " + tipo + " no lleva precio límite");
+                }
+            }
         }
     }
 

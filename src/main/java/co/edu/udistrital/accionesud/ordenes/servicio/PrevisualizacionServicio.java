@@ -11,8 +11,8 @@ import co.edu.udistrital.accionesud.ordenes.clientes.ServicioNoDisponibleExcepti
 import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.Orden;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
-import co.edu.udistrital.accionesud.ordenes.dominio.TipoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.ReglasTipoOrden;
+import co.edu.udistrital.accionesud.ordenes.dominio.TipoOrden;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -74,7 +74,8 @@ public class PrevisualizacionServicio {
 
     private static void validarTipo(TipoOrden tipo, BigDecimal precioLimite) {
         if (tipo != TipoOrden.STOP_LOSS) { // El Stop Loss se estima con la cotización: sin precio.
-            ReglasTipoOrden.validarCampos(tipo, LadoOrden.VENTA, precioLimite, null);
+            BigDecimal limite = tipo == TipoOrden.MARKET ? null : precioLimite;
+            ReglasTipoOrden.validarCampos(tipo, LadoOrden.VENTA, limite, null);
         }
     }
 
@@ -133,7 +134,7 @@ public class PrevisualizacionServicio {
             !estado.abierto(), avisos(s, accion, estado, validacion));
     }
 
-      private List<String> avisos(SolicitudOrden s, Accion accion, EstadoMercado estado, Validacion validacion) {
+    private List<String> avisos(SolicitudOrden s, Accion accion, EstadoMercado estado, Validacion validacion) {
         boolean compra = s.lado() == LadoOrden.COMPRA;
         List<String> avisos = new ArrayList<>();
         if (s.tipo() == TipoOrden.MARKET) {
