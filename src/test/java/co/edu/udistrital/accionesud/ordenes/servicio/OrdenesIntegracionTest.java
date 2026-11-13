@@ -699,10 +699,134 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
             .contains("precioStop").contains("190");
     }
 
+    // ------------------------------------------------------------------ En Revisión (AUD-171)
+
+    private String encolarEn(String mercado, String ticker) throws Exception {
+        String simbolo = ticker.toUpperCase(java.util.Locale.ROOT);
+        when(mercados.accion(simbolo))
+            .thenReturn(Optional.of(new Accion(simbolo, "Empresa " + simbolo, mercado, true)));
+        when(mercados.estado(mercado)).thenReturn(new EstadoMercado(false, Instant.now().plusSeconds(3600)));
+        when(mercados.calendario(mercado)).thenReturn(
+            new Calendario(java.time.ZoneId.of("America/New_York"), java.util.Set.of()));
+        return crear(COMPRA_MARKET.replace("aapl", ticker).replace("}", ",\"confirmarEncolado\":true}"));
+    }
+
+    /** Deja canceladas las órdenes de la prueba: la base es compartida y el vencimiento las contaría. */
+    private void descartar(String... ordenes) throws Exception {
+        for (String orden : ordenes) {
+            mvc.perform(como(post("/ordenes/" + orden + "/cancelar"))).andExpect(status().isOk());
+        }
+    }
+
+    private Resultado horarioCambiado(String mercado) {
+        return evento("HorarioMercadoCambiado", null, Map.of("mercadoCodigo", mercado, "fecha", "2026-11-27",
+            "tipoHorario", "FERIADO", "motivo", "Día de Acción de Gracias"));
+    }
+
+    @Test
+    void unCambioDeHorarioPasaLasEncoladasDeEseMercadoAEnRevision() throws Exception {
+        String nasdaq = encolarEn("NASDAQ", "msft");
+        String nyse = encolarEn("NYSE", "ibm");
+
+        assertThat(horarioCambiado("NASDAQ")).isEqualTo(Resultado.APLICADO);
+        assertThat(estado(nasdaq)).isEqualTo("EN_REVISION");
+        // Otro mercado no se afecta.
+        assertThat(estado(nyse)).isEqualTo("PENDIENTE");
+        assertThat(outbox(nasdaq)).contains("OrdenEstadoCambiado");
+        mvc.perform(como(get("/ordenes")).param("estado", "EN_REVISION"))
+            .andExpect(jsonPath("$.content.length()").value(1))
+            .andExpect(jsonPath("$.content[0].id").value(nasdaq))
+            .andExpect(jsonPath("$.content[0].motivo", Matchers.containsString("2026-11-27")));
+
+        // En revisión no se libera aunque el mercado abra.
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        programada.ejecutar();
+        assertThat(estado(nasdaq)).isEqualTo("EN_REVISION");
+        // Otro cambio sin órdenes en cola de ese mercado no hace nada.
+        assertThat(horarioCambiado("NASDAQ")).isEqualTo(Resultado.IGNORADO);
+        descartar(nasdaq, nyse);
+    }
+
+    @Test
+    void reconfirmarLaDevuelveALaColaConElHorarioNuevoYAlAbrirSeEnvia() throws Exception {
+        String orden = encolarEn("NASDAQ", "msft");
+        horarioCambiado("NASDAQ");
+        Instant nuevaApertura = Instant.now().plus(2, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(false, nuevaApertura));
+
+        mvc.perform(como(post("/ordenes/" + orden + "/reconfirmar")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado").value("PENDIENTE"))
+            .andExpect(jsonPath("$.encolada").value(true));
+        assertThat(saga.liberarEn(UUID.fromString(orden))).contains(nuevaApertura);
+        // Reconfirmar de nuevo: ya no está en revisión.
+        mvc.perform(como(post("/ordenes/" + orden + "/reconfirmar")))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.codigo").value("NO_EN_REVISION"));
+
+        // Abre: se adelanta la liberación y se envía con la reserva que ya tenía.
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        evento("MercadoAbierto", orden, Map.of("mercadoCodigo", "NASDAQ"));
+        programada.ejecutar();
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+        verify(fondos, times(1)).reservar(any(), any(), any(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void reconfirmarConElMercadoAbiertoLaEnviaEnLaSiguienteVuelta() throws Exception {
+        String orden = encolarEn("NASDAQ", "msft");
+        horarioCambiado("NASDAQ");
+        when(mercados.estado("NASDAQ")).thenReturn(new EstadoMercado(true, null));
+        mvc.perform(como(post("/ordenes/" + orden + "/reconfirmar"))).andExpect(status().isOk());
+        programada.ejecutar();
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+    }
+
+    @Test
+    void cancelarUnaOrdenEnRevisionDevuelveLoApartado() throws Exception {
+        String orden = encolarEn("NASDAQ", "msft");
+        horarioCambiado("NASDAQ");
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado").value("CANCELADA"));
+        verify(fondos).liberar(reserva);
+        assertThat(outbox(orden)).contains("OrdenCancelada");
+        assertThat(saga.liberarEn(UUID.fromString(orden))).isEmpty();
+    }
+
+    @Test
+    void reconfirmarRespetaElDuenoYElEstadoYSinMs02NoCambiaNada() throws Exception {
+        String orden = encolarEn("NASDAQ", "msft");
+        // Aún PENDIENTE: no se reconfirma.
+        mvc.perform(como(post("/ordenes/" + orden + "/reconfirmar"))).andExpect(status().isConflict());
+        horarioCambiado("NASDAQ");
+        // Otro usuario no la ve.
+        UUID dueno = usuario;
+        usuario = UUID.randomUUID();
+        mvc.perform(como(post("/ordenes/" + orden + "/reconfirmar"))).andExpect(status().isNotFound());
+        usuario = dueno;
+        when(mercados.estado("NASDAQ")).thenThrow(new ServicioNoDisponibleException("ms02 caído", null));
+        mvc.perform(como(post("/ordenes/" + orden + "/reconfirmar"))).andExpect(status().isServiceUnavailable());
+        assertThat(estado(orden)).isEqualTo("EN_REVISION");
+        descartar(orden);
+    }
+
+    @Test
+    void unaOrdenEnRevisionSinResolverVenceYDevuelveLoApartado() throws Exception {
+        String orden = encolarEn("NASDAQ", "msft");
+        horarioCambiado("NASDAQ");
+        Instant expira = jdbc.sql("SELECT expira_en FROM orden WHERE id = CAST(:id AS UUID)").param("id", orden)
+            .query(java.time.OffsetDateTime.class).single().toInstant();
+        assertThat(ordenServicio.expirarVencidas(expira)).isPositive();
+        assertThat(estado(orden)).isEqualTo("EXPIRADA");
+        verify(fondos).liberar(reserva);
+    }
+
     @Test
     void laDocumentacionIncluyeLasRutas() throws Exception {
         mvc.perform(get("/docs/openapi.json"))
             .andExpect(status().isOk())
-            .andExpect(content().string(Matchers.containsString("/ordenes/previsualizar")));
+            .andExpect(content().string(Matchers.containsString("/ordenes/previsualizar")))
+            .andExpect(content().string(Matchers.containsString("/ordenes/{id}/reconfirmar")));
     }
 }
