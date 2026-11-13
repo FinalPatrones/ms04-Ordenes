@@ -543,6 +543,76 @@ class OrdenesIntegracionTest extends PruebaConPostgres {
         assertThat(outbox(orden)).doesNotContain("OrdenCancelada");
     }
 
+    // ------------------------------------------------------------------ CancelacionBrokerConfirmada (S5-05)
+
+    private static Map<String, Object> confirmacion(String ejecutada, String pendiente) {
+        return Map.of("cantidadEjecutada", ejecutada, "cantidadPendiente", pendiente,
+            "fechaConfirmacion", "2026-11-13T15:00:00Z");
+    }
+
+    @Test
+    void laConfirmacionDelBrokerCierraUnaCancelacionPendiente() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        UUID id = UUID.fromString(orden);
+        when(ms05.estado(id)).thenReturn(broker("accepted", false, "0", "10"));
+        when(ms05.cancelar(id)).thenReturn(broker("pending_cancel", true, "0", "10"));
+        mvc.perform(como(post("/ordenes/" + orden + "/cancelar"))).andExpect(status().isAccepted());
+        assertThat(estado(orden)).isEqualTo("ENVIADA");
+
+        assertThat(evento("CancelacionBrokerConfirmada", orden, confirmacion("0", "10")))
+            .isEqualTo(Resultado.APLICADO);
+
+        assertThat(estado(orden)).isEqualTo("CANCELADA");
+        assertThat(outbox(orden).stream().filter("OrdenCancelada"::equals).count()).isEqualTo(1);
+    }
+
+    @Test
+    void laConfirmacionDeUnaOrdenParcialCancelaSoloElRemanente() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        assertThat(evento("OrdenEjecucionParcial", orden, ejecucion("4", "199.50"))).isEqualTo(Resultado.APLICADO);
+
+        assertThat(evento("CancelacionBrokerConfirmada", orden, confirmacion("4", "6")))
+            .isEqualTo(Resultado.APLICADO);
+
+        assertThat(estado(orden)).isEqualTo("CANCELADA");
+        assertThat(outbox(orden)).contains("OrdenCancelada");
+        mvc.perform(como(get("/ordenes/" + orden))).andExpect(jsonPath("$.cantidadEjecutada").value(4));
+    }
+
+    @Test
+    void laConfirmacionRepetidaOTardiaNoCancelaDosVeces() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        Map<String, Object> cuerpo = new LinkedHashMap<>();
+        cuerpo.put("eventId", UUID.randomUUID().toString());
+        cuerpo.put("tipo", "CancelacionBrokerConfirmada");
+        cuerpo.put("productor", "ms05");
+        cuerpo.put("ordenId", orden);
+        cuerpo.putAll(confirmacion("0", "10"));
+        EventoRecibido mismo = EventoRecibido.de(json.valueToTree(cuerpo));
+
+        assertThat(ejecuciones.procesar(mismo)).isEqualTo(Resultado.APLICADO);
+        assertThat(ejecuciones.procesar(mismo)).isEqualTo(Resultado.REPETIDO);
+        // Otro evento distinto sobre una orden que ya es final: se ignora.
+        assertThat(evento("CancelacionBrokerConfirmada", orden, confirmacion("0", "10")))
+            .isEqualTo(Resultado.IGNORADO);
+
+        assertThat(outbox(orden).stream().filter("OrdenCancelada"::equals).count()).isEqualTo(1);
+    }
+
+    @Test
+    void laConfirmacionNoAfectaUnaOrdenYaEjecutadaNiUnaDesconocida() throws Exception {
+        String orden = crear(COMPRA_MARKET);
+        assertThat(evento("OrdenEjecutada", orden, ejecucion("10", "199.50"))).isEqualTo(Resultado.APLICADO);
+
+        assertThat(evento("CancelacionBrokerConfirmada", orden, confirmacion("10", "0")))
+            .isEqualTo(Resultado.IGNORADO);
+        assertThat(estado(orden)).isEqualTo("EJECUTADA");
+        assertThat(outbox(orden)).doesNotContain("OrdenCancelada");
+
+        assertThat(evento("CancelacionBrokerConfirmada", UUID.randomUUID().toString(), confirmacion("0", "10")))
+            .isEqualTo(Resultado.IGNORADO);
+    }
+
     @Test
     void brokerNoDisponibleNoCancelaLaOrden() throws Exception {
         String orden = crear(COMPRA_MARKET);
