@@ -11,6 +11,7 @@ import co.edu.udistrital.accionesud.ordenes.clientes.ServicioNoDisponibleExcepti
 import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.Orden;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
+import co.edu.udistrital.accionesud.ordenes.dominio.ReglasTipoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.TipoOrden;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -51,7 +52,7 @@ public class PrevisualizacionServicio {
      * acciones libres para vender (las apartadas en otras órdenes no cuentan).
      */
     public Capacidad capacidad(UUID usuarioId, String tickerPedido, TipoOrden tipo, BigDecimal precioLimite) {
-        ReglasTipoOrden.validarTipo(tipo, precioLimite);
+        validarTipo(tipo, precioLimite);
         String ticker = tickerPedido.trim().toUpperCase(Locale.ROOT);
         Accion accion = mercados.accion(ticker).filter(Accion::habilitada).orElseThrow(() ->
             new RechazoOrdenException(RechazoOrdenException.ACCION_NO_DISPONIBLE,
@@ -69,6 +70,13 @@ public class PrevisualizacionServicio {
         return new Capacidad(ticker, accion.mercadoCodigo(), tipo, precio, porcentaje,
             margen.movePointRight(2).stripTrailingZeros(), dinero(saldo), maximo, montoMaximo,
             libres.setScale(0, RoundingMode.DOWN).longValue());
+    }
+
+    private static void validarTipo(TipoOrden tipo, BigDecimal precioLimite) {
+        if (tipo != TipoOrden.STOP_LOSS) { // El Stop Loss se estima con la cotización: sin precio.
+            BigDecimal limite = tipo == TipoOrden.MARKET ? null : precioLimite;
+            ReglasTipoOrden.validarCampos(tipo, LadoOrden.VENTA, limite, null);
+        }
     }
 
     private BigDecimal precioDeReferencia(String ticker) {
@@ -98,19 +106,19 @@ public class PrevisualizacionServicio {
     }
 
     public Previsualizacion calcular(UUID usuarioId, SolicitudOrden s) {
-        ReglasTipoOrden.validar(s);
+        validar(s);
         String ticker = s.tickerNormalizado();
         Accion accion = mercados.accion(ticker).filter(Accion::habilitada).orElseThrow(() ->
             new RechazoOrdenException(RechazoOrdenException.ACCION_NO_DISPONIBLE,
                 "La acción " + ticker + " no está disponible para operar"));
         EstadoMercado estado = mercados.estado(accion.mercadoCodigo());
         BigDecimal referencia = cotizaciones.ultimoPrecio(ticker).orElse(null);
-        BigDecimal precio = ReglasTipoOrden.usaPrecioLimite(s.tipo()) ? s.precioLimite()
-            : s.tipo() == TipoOrden.STOP_LOSS ? s.precioStop() : referencia;
+        BigDecimal precio = s.tipo() == TipoOrden.LIMIT || s.tipo() == TipoOrden.TAKE_PROFIT
+            ? s.precioLimite() : s.tipo() == TipoOrden.STOP_LOSS ? s.precioStop() : referencia;
         if (precio == null) {
             throw new ServicioNoDisponibleException("No hay cotización de " + ticker + " para estimar la orden", null);
         }
-        ReglasTipoOrden.validarPrecioActivacion(s, referencia);
+        validarPrecioActivacion(s, referencia);
 
         BigDecimal valor = dinero(precio.multiply(s.cantidad()));
         Comision comision = fondos.comision(accion.mercadoCodigo(), valor);
@@ -129,16 +137,15 @@ public class PrevisualizacionServicio {
     private List<String> avisos(SolicitudOrden s, Accion accion, EstadoMercado estado, Validacion validacion) {
         boolean compra = s.lado() == LadoOrden.COMPRA;
         List<String> avisos = new ArrayList<>();
-        String delTipo = avisoDelTipo(s, compra);
-        if (delTipo != null) {
-            avisos.add(delTipo);
+        if (s.tipo() == TipoOrden.MARKET) {
+            avisos.add(avisoMercado(compra));
         }
-
+        String condicional = avisoCondicional(s);
+        if (condicional != null) {
+            avisos.add(condicional);
+        }
         if (!estado.abierto()) {
-            avisos.add("El mercado " + accion.mercadoCodigo() + " está cerrado: si la confirma, la orden queda en "
-                + "cola hasta la próxima apertura con " + (compra ? "el saldo" : "las acciones")
-                + " apartado" + (compra ? "" : "s") + ". Si no se envía en " + diasHabiles
-                + " días hábiles, vence a medianoche y se devuelve lo apartado.");
+            avisos.add(avisoMercadoCerrado(accion, compra));
         }
         if (!validacion.suficiente()) {
             avisos.add(compra ? "Saldo disponible insuficiente." : "No tiene suficientes acciones disponibles.");
@@ -146,17 +153,27 @@ public class PrevisualizacionServicio {
         return avisos;
     }
 
-    private String avisoDelTipo(SolicitudOrden s, boolean compra) {
+    private String avisoMercado(boolean compra) {
+        return "A mercado el precio final puede variar." + (compra
+            ? " Se reserva un " + margenMercado.movePointRight(2).stripTrailingZeros().toPlainString()
+                + " % adicional que se devuelve al ejecutarse." : "");
+    }
+
+    private static String avisoCondicional(SolicitudOrden s) {
         return switch (s.tipo()) {
-            case MARKET -> "A mercado el precio final puede variar." + (compra
-                ? " Se reserva un " + margenMercado.movePointRight(2).stripTrailingZeros().toPlainString()
-                    + " % adicional que se devuelve al ejecutarse." : "");
             case STOP_LOSS -> "Stop Loss: el broker la activa cuando el precio baje hasta USD "
                 + s.precioStop().toPlainString() + " y vende a mercado; el precio final puede ser menor.";
             case TAKE_PROFIT -> "Take Profit: el broker la ejecuta cuando el precio llegue a USD "
                 + s.precioLimite().toPlainString() + " o más.";
             default -> null;
         };
+    }
+
+    private String avisoMercadoCerrado(Accion accion, boolean compra) {
+        return "El mercado " + accion.mercadoCodigo() + " está cerrado: si la confirma, la orden queda en "
+            + "cola hasta la próxima apertura con " + (compra ? "el saldo" : "las acciones")
+            + " apartado" + (compra ? "" : "s") + ". Si no se envía en " + diasHabiles
+            + " días hábiles, vence a medianoche y se devuelve lo apartado.";
     }
 
     /** Monto que se reserva en una compra: el total, más el margen si es a mercado. */
@@ -179,6 +196,21 @@ public class PrevisualizacionServicio {
             new ServicioNoDisponibleException("No hay cotización de " + orden.getTicker(), null));
         BigDecimal valor = dinero(precio.multiply(orden.getCantidad()));
         return montoReserva(TipoOrden.MARKET, valor.add(fondos.comision(orden.getMercadoCodigo(), valor).total()));
+    }
+
+    private static void validar(SolicitudOrden s) {
+        ReglasTipoOrden.validarCampos(s.tipo(), s.lado(), s.precioLimite(), s.precioStop());
+    }
+
+    private static void validarPrecioActivacion(SolicitudOrden s, BigDecimal referencia) {
+        if (!ReglasTipoOrden.esCondicional(s.tipo())) {
+            return;
+        }
+        if (referencia == null) {
+            throw new ServicioNoDisponibleException(
+                "No hay cotización para validar el precio de activación", null);
+        }
+        ReglasTipoOrden.validarCoherencia(s.tipo(), s.precioLimite(), s.precioStop(), referencia);
     }
 
     static BigDecimal dinero(BigDecimal valor) {

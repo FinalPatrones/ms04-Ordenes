@@ -15,3 +15,10 @@
 - [ ] Orden a mercado en cola con salto de precio > 2 % al abrir: hoy ms06 registra un sobregiro. Evaluar recalcular al liberar y rechazar o ajustar la reserva.
 - [ ] Evento propio `OrdenExpirada` si ms08 debe notificar distinto del "cancelada" (hoy va como `OrdenCancelada` con motivo `VENCIMIENTO`).
 
+
+## S5
+
+- [x] S5-05 · Cancelación de órdenes y remanentes validando el estado real del broker.
+- [x] S5-05 · Órdenes nativas Stop Loss y Take Profit implementadas y probadas con pruebas unitarias.
+- [ ] S5-05 · Prueba en el sandbox de Alpaca: confirmar órdenes de venta stop y limit con `time_in_force=gtc`, que `stopped` no libere la reserva antes de tiempo y que la ejecución actualice la orden. ms04 y ms05 deben desplegarse juntos.
+- [ ] S5-07 · Consumir `MercadoAbierto` para liberar órdenes en cola.
