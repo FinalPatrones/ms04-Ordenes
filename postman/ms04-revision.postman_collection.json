@@ -1,0 +1,143 @@
+{
+  "info": {
+    "name": "ms04 · Órdenes en revisión (AUD-171)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "if (!pm.collectionVariables.get('usuarioId')) { pm.collectionVariables.set('usuarioId', pm.variables.replaceIn('{{$guid}}')); }"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "usuarioId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Salud",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/actuator/health",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bandeja En Revisión vacía",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/ordenes?estado=EN_REVISION",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{usuarioId}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "X-Usuario-Estado",
+            "value": "ACTIVO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 sin órdenes', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().content).to.eql([]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reconfirmar una orden que no existe: 404",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/ordenes/{{$guid}}/reconfirmar",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{usuarioId}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "X-Usuario-Estado",
+            "value": "ACTIVO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reconfirmar sin usuario: 401",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/ordenes/{{$guid}}/reconfirmar",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Documentación OpenAPI con /reconfirmar",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/docs/openapi.json",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('incluye la ruta', () => pm.expect(Object.keys(pm.response.json().paths)).to.include('/ordenes/{id}/reconfirmar'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -24,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>{@code OrdenRechazada}: ENVIADA → RECHAZADA (broker) o FALLIDA (falla de envío);
  *       si ya se ejecutó una parte, CANCELADA conservando lo ejecutado.</li>
  *   <li>{@code MercadoAbierto}: libera las encoladas de ese mercado.</li>
+ *   <li>{@code HorarioMercadoCambiado} (ms02, AUD-171): las encoladas de ese mercado pasan a
+ *       EN_REVISION; el usuario las reconfirma o las cancela.</li>
  * </ul>
  * Un evento de una orden ya terminada se ignora (no se garantiza el orden de llegada).
  */
@@ -113,8 +115,43 @@ public class EjecucionesServicio {
                     saga.adelantar(evento.texto("mercadoCodigo"), ahora));
                 yield Resultado.APLICADO;
             }
+            case "HorarioMercadoCambiado" -> revision(evento);
             default -> Resultado.IGNORADO;
         };
+    }
+
+    /**
+     * El horario del mercado cambió (feriado, horario especial, contingencia o cambio regular): las
+     * órdenes que esperan en cola se calcularon con el horario anterior. Pasan a EN_REVISION, dejan
+     * de liberarse solas y conservan lo apartado hasta que el usuario las reconfirme o las cancele
+     * (o venzan). Solo las del mercado del evento.
+     */
+    private Resultado revision(EventoRecibido e) {
+        String mercado = e.texto("mercadoCodigo");
+        String motivo = motivoRevision(mercado, e);
+        int n = 0;
+        for (java.util.UUID ordenId : saga.encoladasDelMercado(mercado)) {
+            estados.cambiarEstado(ordenId, EstadoOrden.EN_REVISION, ActorOrden.MS02, "ms02", motivo);
+            n++;
+        }
+        LOG.info("HorarioMercadoCambiado {}: {} órdenes en cola pasaron a EN_REVISION", mercado, n);
+        return n == 0 ? Resultado.IGNORADO : Resultado.APLICADO;
+    }
+
+    private static String motivoRevision(String mercado, EventoRecibido e) {
+        String fecha = e.textoOpcional("fecha");
+        String detalle = e.textoOpcional("motivo");
+        String abre = e.textoOpcional("abreNuevo");
+        String cierra = e.textoOpcional("cierraNuevo");
+        StringBuilder texto = new StringBuilder(160).append("El mercado ").append(mercado).append(" cambió su horario");
+        if (fecha != null) {
+            texto.append(" del ").append(fecha);
+        }
+        texto.append(abre == null || cierra == null ? " (cerrado)" : " (" + abre + "–" + cierra + ")");
+        if (detalle != null && !detalle.isBlank()) {
+            texto.append(": ").append(detalle);
+        }
+        return texto.append(". Reconfirme o cancele la orden.").toString();
     }
 
     

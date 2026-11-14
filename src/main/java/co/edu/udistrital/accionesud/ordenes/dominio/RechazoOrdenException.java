@@ -20,6 +20,8 @@ public class RechazoOrdenException extends RuntimeException {
     public static final String DATOS_INVALIDOS = "DATOS_INVALIDOS";
     public static final String SIN_PERMISO = "SIN_PERMISO";
     public static final String NO_CANCELABLE = "NO_CANCELABLE";
+    /** Reconfirmar una orden que no está EN_REVISION (AUD-171). */
+    public static final String NO_EN_REVISION = "NO_EN_REVISION";
 
     private final String codigo;
 

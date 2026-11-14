@@ -19,5 +19,5 @@ pruebas:
 	./mvnw -B test
 
 integracion:
-	npx -y newman run postman/ms04-ordenes.postman_collection.json -e postman/local.postman_environment.json \
-		--env-var baseUrl=$(MS04_URL) --env-var ms06Url=$(MS06_URL)
+	npx -y newman run postman/ms04-revision.postman_collection.json -e postman/local.postman_environment.json \
+		--env-var baseUrl=$(MS04_URL)

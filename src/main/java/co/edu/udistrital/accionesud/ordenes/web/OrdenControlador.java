@@ -10,6 +10,7 @@ import co.edu.udistrital.accionesud.ordenes.servicio.ConsultaOrdenes;
 import co.edu.udistrital.accionesud.ordenes.servicio.OrdenServicio;
 import co.edu.udistrital.accionesud.ordenes.servicio.Previsualizacion;
 import co.edu.udistrital.accionesud.ordenes.servicio.PrevisualizacionServicio;
+import co.edu.udistrital.accionesud.ordenes.servicio.RevisionServicio;
 import co.edu.udistrital.accionesud.ordenes.servicio.SolicitudOrden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -49,12 +50,14 @@ public class OrdenControlador {
     private final PrevisualizacionServicio previsualizacion;
     private final OrdenServicio ordenes;
     private final ConsultaOrdenes consulta;
+    private final RevisionServicio revision;
 
     public OrdenControlador(PrevisualizacionServicio previsualizacion, OrdenServicio ordenes,
-            ConsultaOrdenes consulta) {
+            ConsultaOrdenes consulta, RevisionServicio revision) {
         this.previsualizacion = previsualizacion;
         this.ordenes = ordenes;
         this.consulta = consulta;
+        this.revision = revision;
     }
 
     @Operation(summary = "Calcula valor, comisión, total y saldo suficiente sin crear la orden",
@@ -135,7 +138,20 @@ public class OrdenControlador {
         return consulta.detalle(usuario.id(), id);
     }
 
-    @Operation(summary = "Cancela una orden que aún no llegó al broker (PENDIENTE o en cola)")
+    @Operation(summary = "Reconfirma una orden EN_REVISION tras un cambio de horario del mercado",
+        description = "Cuando ms02 publica HorarioMercadoCambiado, las órdenes en cola de ese mercado pasan a "
+            + "EN_REVISION (GET /ordenes?estado=EN_REVISION). Reconfirmar la devuelve a la cola con la próxima "
+            + "apertura del horario nuevo, conservando lo apartado. Para descartarla: POST /ordenes/{id}/cancelar.")
+    @ApiResponse(responseCode = "200", description = "Orden PENDIENTE en cola")
+    @ApiResponse(responseCode = "404", description = "No existe o es de otro usuario")
+    @ApiResponse(responseCode = "409", description = "La orden no está EN_REVISION (NO_EN_REVISION)")
+    @ApiResponse(responseCode = "503", description = "ms02 no respondió")
+    @PostMapping("/{id}/reconfirmar")
+    public OrdenDto reconfirmar(@Parameter(hidden = true) UsuarioAutenticado usuario, @PathVariable UUID id) {
+        return consulta.dto(revision.reconfirmar(usuario.id(), id));
+    }
+
+    @Operation(summary = "Cancela una orden que aún no llegó al broker (PENDIENTE, en cola o EN_REVISION)")
     @ApiResponse(responseCode = "200", description = "Orden CANCELADA")
     @ApiResponse(responseCode = "404", description = "No existe o es de otro usuario")
     @ApiResponse(responseCode = "409", description = "Ya está en el broker (NO_CANCELABLE)")

@@ -67,10 +67,14 @@ public class SagaRepositorio {
 
     // ---------------------------------------------------------------- orden_encolada
 
-    /** Órdenes PENDIENTE cuyo vencimiento ya pasó (solo las que entraron en cola lo tienen). */
+    /**
+     * Órdenes PENDIENTE o EN_REVISION cuyo vencimiento ya pasó (solo las que entraron en cola lo
+     * tienen). Una orden en revisión que nadie resuelve también vence y devuelve lo apartado.
+     */
     public List<UUID> vencidas(Instant ahora) {
         return jdbc.sql("""
-            SELECT id FROM orden WHERE estado = 'PENDIENTE' AND expira_en IS NOT NULL AND expira_en <= :ahora
+            SELECT id FROM orden WHERE estado IN ('PENDIENTE', 'EN_REVISION') AND expira_en IS NOT NULL
+              AND expira_en <= :ahora
             ORDER BY expira_en LIMIT :lote""")
             .param(AHORA, fecha(ahora)).param("lote", LOTE_VENCIDAS).query(UUID.class).list();
     }
@@ -95,6 +99,18 @@ public class SagaRepositorio {
             WHERE e.liberada_en IS NULL AND e.liberar_en <= :ahora AND o.estado = 'PENDIENTE'
             ORDER BY e.liberar_en LIMIT 50""")
             .param(AHORA, fecha(ahora)).query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).list();
+    }
+
+    /**
+     * {@code HorarioMercadoCambiado} (AUD-171): las órdenes PENDIENTE que siguen en cola en ese
+     * mercado. Las que ya se liberaron (enviadas al broker) no se tocan.
+     */
+    public List<UUID> encoladasDelMercado(String mercadoCodigo) {
+        return jdbc.sql("""
+            SELECT e.orden_id FROM orden_encolada e JOIN orden o ON o.id = e.orden_id
+            WHERE e.mercado_codigo = :mercado AND e.liberada_en IS NULL AND o.estado = 'PENDIENTE'
+            ORDER BY e.liberar_en""")
+            .param("mercado", mercadoCodigo).query(UUID.class).list();
     }
 
     public void liberar(UUID ordenId, Instant ahora) {

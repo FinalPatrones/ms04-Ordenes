@@ -1,6 +1,6 @@
 # Contratos — ms04 Órdenes
 
-> **Estado (5-nov):** implementados previsualizar, crear (con `Idempotency-Key`), historial, pendientes, detalle, estados y cancelar (antes del broker). Esquemas en `/docs/openapi.json` (por la IP: `/ms04/docs/`). Errores RFC 9457 con `codigo`: `FONDOS_INSUFICIENTES`, `ACCIONES_INSUFICIENTES`, `CONFIRMAR_ENCOLADO`, `ACCION_NO_DISPONIBLE`, `DATOS_INVALIDOS`, `SIN_PERMISO`, `NO_CANCELABLE`. Pendiente: `autorizar` y la cancelación en el broker (S5).
+> **Estado (5-nov):** implementados previsualizar, crear (con `Idempotency-Key`), historial, pendientes, detalle, estados y cancelar (antes del broker). Esquemas en `/docs/openapi.json` (por la IP: `/ms04/docs/`). Errores RFC 9457 con `codigo`: `FONDOS_INSUFICIENTES`, `ACCIONES_INSUFICIENTES`, `CONFIRMAR_ENCOLADO`, `ACCION_NO_DISPONIBLE`, `DATOS_INVALIDOS`, `SIN_PERMISO`, `NO_CANCELABLE` y `NO_EN_REVISION` (13-nov). Desde el 13-nov (AUD-171): En Revisión por `HorarioMercadoCambiado` y `POST /ordenes/{id}/reconfirmar`. Pendiente: `autorizar` y la cancelación en el broker (S5).
 
 **Convenciones de rutas**
 
@@ -19,7 +19,8 @@
 | GET | `/ordenes/{id}` | JWT | Detalle de la orden y su ejecución. |
 | GET | `/ordenes/{id}/estados` | JWT | Historial de transiciones (quién, cuándo y por qué). Implementado en S4-04. |
 | POST | `/ordenes/{id}/autorizar` | JWT | Segunda autorización de una orden grande. |
-| POST | `/ordenes/{id}/cancelar` | JWT | Cancela la orden si el mercado todavía no la procesó. |
+| POST | `/ordenes/{id}/reconfirmar` | JWT | Devuelve a la cola una orden EN_REVISION con el horario nuevo (AUD-171). |
+| POST | `/ordenes/{id}/cancelar` | JWT | Cancela la orden si el mercado todavía no la procesó (también EN_REVISION, devolviendo lo apartado). |
 
 ## Llamadas síncronas a otros servicios
 
@@ -68,7 +69,7 @@ orden; solo en transiciones posteriores.
 | `OrdenEjecutada` / `OrdenEjecucionParcial` | ms05 | Actualiza el estado de la orden. |
 | `OrdenRechazada` | ms05 | Marca la orden como rechazada (ms06 compensa). |
 | `MercadoAbierto` | ms02 | Libera las órdenes encoladas e inicia su saga. |
-| `HorarioMercadoCambiado` | ms02 | Pasa las órdenes afectadas a En Revisión. |
+| `HorarioMercadoCambiado` | ms02 | Pasa a En Revisión las órdenes PENDIENTE que siguen en cola en ese mercado (`mercadoCodigo`); las demás no cambian. Publica `OrdenEstadoCambiado` por cada una (ms08 avisa, ms13 actualiza la pantalla). |
 | `OrdenFirmada` | ms12 | Registra la firma del comisionista y continúa el flujo. |
 | `UsuarioEstadoCambiado` | ms01 | Bloquea nuevas órdenes de usuarios restringidos. |
 
