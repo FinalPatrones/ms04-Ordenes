@@ -149,7 +149,7 @@ public class OrdenServicio {
      */
     public void avanzar(UUID ordenId) {
         Orden orden = ordenes.findById(ordenId).orElseThrow(() -> new OrdenNoEncontradaException(ordenId));
-        if (orden.getEstado() != EstadoOrden.PENDIENTE) {
+        if (orden.getEstado() != EstadoOrden.PENDIENTE && orden.getEstado() != EstadoOrden.FIRMADA_COMISIONISTA) {
             return;
         }
         boolean enCola = saga.liberarEn(ordenId).isPresent();

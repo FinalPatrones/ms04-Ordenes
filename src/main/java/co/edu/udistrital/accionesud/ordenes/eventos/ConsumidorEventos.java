@@ -1,6 +1,7 @@
 package co.edu.udistrital.accionesud.ordenes.eventos;
 
 import co.edu.udistrital.accionesud.ordenes.servicio.EjecucionesServicio;
+import co.edu.udistrital.accionesud.ordenes.servicio.FirmasServicio;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -21,10 +22,12 @@ public class ConsumidorEventos {
     private static final Logger LOG = LoggerFactory.getLogger(ConsumidorEventos.class);
 
     private final EjecucionesServicio ejecuciones;
+    private final FirmasServicio firmas;
     private final JsonMapper json;
 
-    public ConsumidorEventos(EjecucionesServicio ejecuciones, JsonMapper json) {
+    public ConsumidorEventos(EjecucionesServicio ejecuciones, FirmasServicio firmas, JsonMapper json) {
         this.ejecuciones = ejecuciones;
+        this.firmas = firmas;
         this.json = json;
     }
 
@@ -32,7 +35,11 @@ public class ConsumidorEventos {
     public void recibir(Message mensaje) {
         try {
             EventoRecibido evento = EventoRecibido.de(json.readTree(mensaje.getBody()));
-            LOG.info("Evento {} {}: {}", evento.tipo(), evento.eventId(), ejecuciones.procesar(evento));
+            // OrdenFirmada (ms12, AUD-214) hace llamadas HTTP (previsualización, reserva): va fuera de la
+            // transacción del inbox; su idempotencia es el ordenId que trae el evento.
+            Object resultado = "OrdenFirmada".equals(evento.tipo())
+                ? firmas.registrar(evento) : ejecuciones.procesar(evento);
+            LOG.info("Evento {} {}: {}", evento.tipo(), evento.eventId(), resultado);
         } catch (JacksonException | EventoInvalidoException e) {
             LOG.warn("Evento descartado a la DLQ (message_id={}): {}",
                 mensaje.getMessageProperties().getMessageId(), e.getMessage());

@@ -127,6 +127,28 @@ public class Orden {
         return orden;
     }
 
+    /**
+     * Orden que un comisionista firma a nombre de su cliente (escenario 6, AUD-214). El id lo
+     * pone ms12 en {@code OrdenFirmada} (así un evento repetido no crea otra orden). Nace
+     * PENDIENTE como cualquier orden; quien la recibe la pasa a FIRMADA_COMISIONISTA.
+     */
+    public static Orden firmada(UUID id, DatosOrden datos, UUID comisionistaId, Instant ahora) {
+        Orden orden = new Orden(Objects.requireNonNull(id, "id"), datos.usuarioId(), datos.ticker(), ahora);
+        orden.mercadoCodigo = Objects.requireNonNull(datos.mercadoCodigo(), "mercadoCodigo");
+        orden.lado = Objects.requireNonNull(datos.lado(), "lado");
+        orden.tipo = Objects.requireNonNull(datos.tipo(), "tipo");
+        orden.vigencia = Objects.requireNonNull(datos.vigencia(), "vigencia");
+        orden.cantidad = Objects.requireNonNull(datos.cantidad(), "cantidad");
+        orden.precioLimite = datos.precioLimite();
+        orden.precioStop = datos.precioStop();
+        orden.montoEstimado = datos.montoEstimado();
+        orden.comisionEstimada = datos.comisionEstimada();
+        orden.comisionistaId = Objects.requireNonNull(comisionistaId, "comisionistaId");
+        orden.registrar(null, EstadoOrden.PENDIENTE, ActorOrden.MS12, comisionistaId.toString(),
+            "Orden creada por el comisionista a nombre del cliente.", ahora);
+        return orden;
+    }
+
     /** Orden en cola: vence si no sale de la cola antes de {@code instante}. */
     public void fijarVencimiento(Instant instante) {
         this.expiraEn = Objects.requireNonNull(instante, "instante");

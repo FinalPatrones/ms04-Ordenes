@@ -29,6 +29,7 @@
 | ms06 | `POST /interno/fondos/validar` | Validar fondos (compra) o acciones (venta). |
 | ms06 | `POST /interno/comisiones/calcular` | Comisión para la previsualización y la orden. |
 | ms06 | `POST /interno/reservas`, `DELETE /interno/reservas/{id}` | Crear o liberar la reserva de la saga. |
+| ms12 → ms04 | `POST /interno/ordenes/previsualizar` `{ usuarioId, orden }` · `GET /interno/ordenes?ids=` | **15-nov (AUD-214):** previsualiza con el saldo del cliente y consulta las órdenes firmadas (`{ usuarioId, comisionistaId, orden }`). |
 | ms02 | `GET /acciones/{ticker}`, `GET /mercados/{codigo}/estado` | Acción habilitada, mercado y horario. |
 | ms03 | `GET /cotizaciones/{ticker}` | Precio de referencia de las órdenes a mercado. |
 | ms05 | `GET /interno/ordenes/{id}/estado-externo` | Confirmar el estado en el broker antes de cancelar. |

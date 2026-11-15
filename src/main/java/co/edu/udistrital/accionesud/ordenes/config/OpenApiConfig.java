@@ -21,6 +21,7 @@ public class OpenApiConfig implements WebMvcConfigurer {
 
     public static final String JWT = "jwt";
     public static final String TAG_ORDENES = "Órdenes";
+    public static final String TAG_INTERNO = "Interno · solo red backend";
 
     @Bean
     OpenAPI documentacionMs04() {
@@ -37,7 +38,8 @@ public class OpenApiConfig implements WebMvcConfigurer {
                 .description("Access token de ms01. inf01 lo valida y reenvía X-Usuario-Id, X-Usuario-Roles y "
                     + "X-Usuario-Estado.")))
             .tags(List.of(new Tag().name(TAG_ORDENES).description(
-                "Compra y venta con previsualización de comisión (HU-24, HU-25, HU-28)")));
+                "Compra y venta con previsualización de comisión (HU-24, HU-25, HU-28)"),
+                new Tag().name(TAG_INTERNO).description("ms12 (escenario 6); inf01 no publica /interno/.")));
     }
 
     @Override

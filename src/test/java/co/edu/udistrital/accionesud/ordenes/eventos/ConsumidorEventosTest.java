@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import co.edu.udistrital.accionesud.ordenes.servicio.EjecucionesServicio;
+import co.edu.udistrital.accionesud.ordenes.servicio.FirmasServicio;
 import co.edu.udistrital.accionesud.ordenes.servicio.EjecucionesServicio.Resultado;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -24,7 +25,7 @@ class ConsumidorEventosTest {
     @Test
     void loQueNoCumpleElContratoVaALaDlq() {
         EjecucionesServicio ejecuciones = mock(EjecucionesServicio.class);
-        ConsumidorEventos consumidor = new ConsumidorEventos(ejecuciones, json);
+        ConsumidorEventos consumidor = new ConsumidorEventos(ejecuciones, mock(FirmasServicio.class), json);
         assertThatThrownBy(() -> consumidor.recibir(mensaje("{")))
             .isInstanceOf(AmqpRejectAndDontRequeueException.class);
         assertThatThrownBy(() -> consumidor.recibir(mensaje("{\"tipo\":\"OrdenEjecutada\"}")))
