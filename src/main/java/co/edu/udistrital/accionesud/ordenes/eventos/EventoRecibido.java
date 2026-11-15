@@ -32,6 +32,15 @@ public record EventoRecibido(UUID eventId, String tipo, JsonNode cuerpo) {
         return valor == null ? null : uuid(cuerpo, campo);
     }
 
+    /** Decimal opcional: ausente, nulo o vacío es {@code null}. */
+    public BigDecimal decimalOpcional(String campo) {
+        JsonNode valor = cuerpo.path(campo);
+        if (valor.isMissingNode() || valor.isNull() || valor.isString() && valor.stringValue().isBlank()) {
+            return null;
+        }
+        return decimal(campo);
+    }
+
     /** Los montos viajan como texto decimal ({@code "228.41"}); se acepta también un número JSON. */
     public BigDecimal decimal(String campo) {
         JsonNode valor = cuerpo.path(campo);

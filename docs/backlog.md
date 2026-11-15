@@ -1,6 +1,7 @@
 # Backlog — ms04 Órdenes
 
 ## 2026-11-05 · Sprint 4 (rama `feat/ms04/ordenes/saga-compra-venta`)
+- [x] 15-nov · **AUD-214:** consumo de `OrdenFirmada` (ms12): la orden se crea a nombre del cliente con el id del evento, pasa a FIRMADA_COMISIONISTA (actor MS12) y entra a la saga; sin fondos queda RECHAZADA con el motivo. `POST /interno/ordenes/previsualizar` y `GET /interno/ordenes?ids=` para ms12. FIRMADA_COMISIONISTA admite RECHAZADA, EXPIRADA, EN_REVISION y DETENIDA. Rama `feat/ms04/ordenes/orden-firmada`. Apunte `2026-11-15-orden-firmada.md`.
 - [x] S4-05 previsualización · S4-06 saga de compra · S4-09 venta validando la posición.
 - [x] Encolado fuera de horario con liberación programada o por `MercadoAbierto`.
 - [ ] Autorización de órdenes grandes, cancelación en el broker, `UsuarioEstadoCambiado` (S5).
