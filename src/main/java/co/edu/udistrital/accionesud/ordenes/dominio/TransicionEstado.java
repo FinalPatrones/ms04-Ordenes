@@ -1,5 +1,6 @@
 package co.edu.udistrital.accionesud.ordenes.dominio;
 
+import co.edu.udistrital.accionesud.ordenes.orden.estado.HistorialTransicion;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -15,7 +16,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "transicion_estado")
-public class TransicionEstado {
+public class TransicionEstado implements HistorialTransicion {
 
     @Id
     @Column(updatable = false)
@@ -84,18 +85,22 @@ public class TransicionEstado {
         return estadoNuevo;
     }
 
+    @Override
     public ActorOrden getActor() {
         return actor;
     }
 
+    @Override
     public String getActorId() {
         return actorId;
     }
 
+    @Override
     public String getMotivo() {
         return motivo;
     }
 
+    @Override
     public Instant getOcurridaEn() {
         return ocurridaEn;
     }

@@ -7,7 +7,6 @@ import co.edu.udistrital.accionesud.ordenes.clientes.ServicioNoDisponibleExcepti
 import co.edu.udistrital.accionesud.ordenes.dominio.ActorOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.DatosOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.EstadoOrden;
-import co.edu.udistrital.accionesud.ordenes.dominio.LadoOrden;
 import co.edu.udistrital.accionesud.ordenes.dominio.Orden;
 import co.edu.udistrital.accionesud.ordenes.dominio.OrdenNoEncontradaException;
 import co.edu.udistrital.accionesud.ordenes.dominio.RechazoOrdenException;
@@ -15,6 +14,8 @@ import co.edu.udistrital.accionesud.ordenes.dominio.Vigencia;
 import co.edu.udistrital.accionesud.ordenes.eventos.EventosOrden;
 import co.edu.udistrital.accionesud.ordenes.repositorio.OrdenRepositorio;
 import co.edu.udistrital.accionesud.ordenes.repositorio.SagaRepositorio;
+import co.edu.udistrital.accionesud.ordenes.orden.validacion.CadenaValidacionOrden;
+import co.edu.udistrital.accionesud.ordenes.orden.validacion.ContextoOrden;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -105,18 +106,10 @@ public class OrdenServicio {
     }
 
     private static void exigirQueSePuedaCrear(SolicitudOrden s, Previsualizacion p) {
-        if (!p.suficiente()) {
-            throw s.lado() == LadoOrden.COMPRA
-                ? new RechazoOrdenException(RechazoOrdenException.FONDOS_INSUFICIENTES,
-                    "Saldo disponible insuficiente: USD " + p.disponible() + ", se necesitan USD " + p.montoAReservar())
-                : new RechazoOrdenException(RechazoOrdenException.ACCIONES_INSUFICIENTES,
-                    "Acciones disponibles insuficientes: tiene " + p.disponible().stripTrailingZeros().toPlainString());
-        }
-        if (!p.mercadoAbierto() && !s.encoladoConfirmado()) {
-            throw new RechazoOrdenException(RechazoOrdenException.CONFIRMAR_ENCOLADO,
-                "El mercado " + p.mercadoCodigo() + " está cerrado. Confirme para dejar la orden en cola hasta "
-                    + (p.proximaApertura() == null ? "la próxima apertura" : p.proximaApertura().toString()));
-        }
+        CadenaValidacionOrden.paraConfirmacion().validar(ContextoOrden.paraConfirmacion(s, p))
+            .ifPresent(rechazo -> {
+                throw rechazo.excepcion();
+            });
     }
 
     private Orden registrar(UUID usuarioId, SolicitudOrden s, Previsualizacion p, String clave,
