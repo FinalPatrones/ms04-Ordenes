@@ -1,5 +1,7 @@
 package co.edu.udistrital.accionesud.ordenes.dominio;
 
+import co.edu.udistrital.accionesud.ordenes.orden.estado.EventoOrden;
+import co.edu.udistrital.accionesud.ordenes.orden.estado.RegistroEstados;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -167,40 +169,16 @@ public class Orden {
 
     public TransicionEstado cambiarEstado(EstadoOrden siguiente, ActorOrden actor, String actorId,
             String motivo, Instant ahora, ContextoTransicionOrden contexto) {
+        return aplicar(new EventoOrden(siguiente, actor, actorId, motivo, ahora, contexto));
+    }
+
+    /** Delega al estado actual y conserva la persistencia del historial existente. */
+    public TransicionEstado aplicar(EventoOrden evento) {
         EstadoOrden anterior = estado;
-        if (!TransicionesOrden.permite(anterior, siguiente)) {
-            throw new TransicionInvalidaException(anterior, siguiente);
-        }
-        validarCondicionesEspeciales(anterior, siguiente, contexto);
+        EstadoOrden siguiente = RegistroEstados.obtener(anterior).transicionar(this, evento).nombre();
         estado = siguiente;
-        actualizadaEn = Objects.requireNonNull(ahora, "ahora");
-        return registrar(anterior, siguiente, actor, actorId, motivo, ahora);
-    }
-
-    private static void validarCondicionesEspeciales(EstadoOrden anterior, EstadoOrden siguiente,
-            ContextoTransicionOrden contexto) {
-        Objects.requireNonNull(contexto, "contexto");
-        if (siguiente != EstadoOrden.CANCELADA) {
-            return;
-        }
-        if (anterior == EstadoOrden.ENVIADA) {
-            validarCancelacionEnviada(contexto);
-        }
-        if (anterior == EstadoOrden.EN_EJECUCION && !contexto.remanenteConservado()) {
-            throw new TransicionInvalidaException(
-                "La cancelación EN_EJECUCION debe conservar el remanente de la orden");
-        }
-    }
-
-    private static void validarCancelacionEnviada(ContextoTransicionOrden contexto) {
-        if (!contexto.estadoBrokerVerificado()) {
-            throw new TransicionInvalidaException(
-                "No se puede cancelar una orden ENVIADA sin verificar el estado del broker");
-        }
-        if (contexto.brokerAcepto() && !contexto.cancelacionSinEjecuciones()) {
-            throw new TransicionInvalidaException(
-                "No se puede cancelar una orden ENVIADA después de la aceptación del broker");
-        }
+        actualizadaEn = Objects.requireNonNull(evento.hora(), "ahora");
+        return registrar(anterior, siguiente, evento.actor(), evento.actorId(), evento.motivo(), evento.hora());
     }
 
     private TransicionEstado registrar(EstadoOrden anterior, EstadoOrden siguiente, ActorOrden actor,
