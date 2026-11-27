@@ -105,3 +105,9 @@ Requiere JDK 17 o superior.
 
 - Catálogo de arquitectura, secciones 4.1, 9.2 y 10.1 (DT-01 a DT-05).
 - [contratos.md](contratos.md)
+
+## Licencia
+
+Software propietario. © 2026 Daniel Mateo Ballesteros Molina, Carlos Alberto Barriga Gamez, Laura Culma y Alejandro Nuñez. Todos los derechos reservados.
+
+No se permite usar, copiar, modificar, distribuir ni desplegar este código sin autorización escrita de los titulares. El docente y los evaluadores de la Universidad Distrital pueden consultarlo y ejecutarlo para revisarlo y calificarlo. Las dependencias de terceros conservan sus propias licencias. Las condiciones completas están en [`LICENSE`](LICENSE).
